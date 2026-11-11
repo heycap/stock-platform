@@ -306,22 +306,31 @@ LARGE_ORDER_SOURCE = "tushare_moneyflow"
 # ============================================================
 # 十一、KPI 与验收门禁（对应 02 §十二）
 # ============================================================
+#
+# ⛔ 2026-11-12 老板选定「C 方案 · 降目标」：年化 15% → 8%。
+# 不是微调，是承认 2 万本金做不到 15%。本段数字随之下调，
+# 原因见 02 §2.5–2.7。下调后夏普 0.45，仅略高于沪深300长期水平。
 
-KPI_ANNUAL_RETURN = 0.15
+KPI_ANNUAL_RETURN = 0.08        # C 方案目标（原 0.15）。2万×8% ≈ 一年 1,600 元
 KPI_VOL_MAX = 0.13
 KPI_MAX_DD = 0.15
-KPI_SHARPE = 1.0
-KPI_CALMAR = 1.0
-KPI_EXPECTANCY = 0.28
-KPI_PROFIT_LOSS_RATIO = 2.4
+KPI_SHARPE = 0.45               # (8%-2%)/13.9% = 0.43（原 1.0）
+KPI_CALMAR = 0.55               # 8.3%/15% = 0.55（原 1.0）
+KPI_EXPECTANCY = 0.16           # 每笔净 0.398% ÷ L 2.5% = 0.159R（原 0.28）
+KPI_PROFIT_LOSS_RATIO = 2.4     # 不变：k=2.4 时年化 8.3% 仍达标
 
-P2_SHARPE_MIN = 0.80
-P3_MIN_TRADES = 200
+P2_SHARPE_MIN = 0.35            # 取最终目标的 78%（原 0.80）
+P3_MIN_TRADES = 200             # 不变：统计功效要求与资金无关
 
 GIVEUP_K = 1.8
 GIVEUP_WINRATE = 0.40
-GIVEUP_RETURN_FALLBACK = (0.08, 0.10)
+GIVEUP_RETURN_FALLBACK = (0.04, 0.06)   # 目标已是 8%，回落到 4-6%（原 8-10%）
 GIVEUP_NEGATIVE_QUARTERS = 2
+
+# C 方案下 2 万 / 7 只的年化成本 = 10.4%，已超黄灯 10%。
+# 这是 2 万本金的必然结果（成本占目标收益 130%），不是 bug。
+# 报告必须如实显示，不许隐藏。
+C_PLAN_YELLOW_FROM_START = True
 
 RF_ANNUAL = 0.02
 RISK_PER_TRADE = 0.025          # 单笔风险 2.5%（用于 R 倍数换算）

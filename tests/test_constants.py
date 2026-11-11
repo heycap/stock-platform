@@ -215,11 +215,37 @@ def test_limit_pct_by_board_increasing():
 
 
 def test_kpi_giveup_line():
-    """放弃线参数必须齐全（宪法 21）。"""
+    """放弃线参数必须齐全（宪法 21）。
+
+    C 方案（目标 8%）下回退区间改为 (4%, 6%)。但要注意：
+    4-6% 年化在 2 万本金上只有 800-1200 元/年，扣除精力投入后基本无意义。
+    **因此 C 方案下"触发放弃线"应直接视为策略失败并停用，而不是真的去做 4-6%。**
+    """
     assert C.GIVEUP_K == 1.8
     assert C.GIVEUP_WINRATE == 0.40
-    assert C.GIVEUP_RETURN_FALLBACK == (0.08, 0.10)
+    assert C.GIVEUP_RETURN_FALLBACK == (0.04, 0.06)
     assert C.P3_MIN_TRADES == 200
+    # 回退上限必须低于主目标，否则"回退"没有意义
+    assert C.GIVEUP_RETURN_FALLBACK[1] < C.KPI_ANNUAL_RETURN
+
+
+def test_c_plan_kpi_consistency():
+    """C 方案的 KPI 必须彼此自洽，不能只改一个。
+
+    这几个数是同一条推导链上的，改一个不改另一个必然对不上：
+      年化 8% → 夏普 (8%-2%)/波动 → 卡玛 8%/回撤 → 期望值 净收益/L
+    """
+    assert C.KPI_ANNUAL_RETURN == 0.08
+    assert C.KPI_SHARPE == 0.45
+    assert C.KPI_CALMAR == 0.55
+    assert C.KPI_EXPECTANCY == 0.16
+    # 夏普必须与年化、波动、Rf 自洽（容差放宽，因为波动是 7 只口径 13.9%）
+    implied_sharpe = (C.KPI_ANNUAL_RETURN - C.RF_ANNUAL) / 0.139
+    assert abs(implied_sharpe - C.KPI_SHARPE) < 0.05, (
+        f"夏普与年化/波动不自洽：隐含 {implied_sharpe:.2f} vs 设定 {C.KPI_SHARPE}"
+    )
+    # P2 门槛必须低于最终目标，否则 P2 就是最终目标了
+    assert C.P2_SHARPE_MIN < C.KPI_SHARPE
 
 
 def test_avg_cap_gate_by_stage():
