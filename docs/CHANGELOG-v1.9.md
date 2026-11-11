@@ -172,3 +172,25 @@ s = s[:start] + new + s[end:]
 我在文档里没有替你决定这一点，标为待确认。**这是唯一还悬着的实质问题。**
 
 其余全部落地，**M01 可以开工**（拉数、建快照、ST 判定与资金无关）。
+
+---
+
+## 八、⏳ 一处未完成的云端清理（待下次修）
+
+资料库索引文档 `dcUede3RMHFVKuB3OPEqci` 在更新状态表时：
+
+- ✅ 新表插入成功（id `9bnnu5sVAArk9Th0`）
+- ❌ 旧表删除失败（id `bngrTKHHknhQZmi`），三次重试均报
+  `spaceengine/record: permission denied: spaceengine/submitedit: server busy`
+
+**结果是云端索引里现在有两张状态表，内容一旧一新。**
+
+不是本地问题，是服务端 `submitedit` 接口临时故障。待下次会话用同一个删除动作重跑即可：
+
+```json
+[{"type": "delete", "id": "bngrTKHHknhQZmi"}]
+```
+
+**本地 `docs/工程索引-上云版.md` 是正确版本**（单一状态表），以本地为准。
+
+> 顺带说明：这次云端更新只完成了状态表，**第四节「资金规模」仍是旧标题与旧内容**。本地已改为「四、已定方案：C（降目标 8%）」。下次需整体替换第四节（云端块 id `yAJD0xe1hERbd1QFEIGEdT` 至 `d8Lxs7W5mdtt595C` 之间的 15 个块）。
