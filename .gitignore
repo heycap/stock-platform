@@ -1,0 +1,22 @@
+# 数据与产物
+data/
+reports/
+logs/
+*.db
+*.db-wal
+*.db-shm
+
+# 凭证
+.env
+*.key
+*.token
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/

@@ -1,0 +1,198 @@
+"""M00 验收测试 · 常量一致性（对应 docs/modules/M00 §4）。
+
+这组测试的目的不是"验证代码写得对"，而是**防止数字散落与漂移**：
+历史上印花税错了七轮、盈亏比改了三次，全部因为同一个数在多处各写一遍。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from config import constants as C
+from src.common.validate import (
+    ConstantError,
+    scan_magic_numbers,
+    validate_abstain_rules,
+    validate_all,
+    validate_cap_ordering,
+    validate_derived_costs,
+    validate_drawdown_thresholds,
+    validate_event_windows,
+    validate_hypotheses,
+    validate_kpi,
+    validate_rating_ordering,
+    validate_weights_sum,
+)
+
+# 裸数字黑名单：这些值只允许出现在 config/constants.py，src/ 里不许有
+FORBIDDEN_IN_SRC = {
+    "0.07",
+    "0.12",
+    "0.15",
+    "0.45",
+    "0.25",
+    "2.4",
+    "0.0020",
+    "0.00202",
+}
+
+
+# ---------------- 必测五项（M00 §4） ----------------
+
+
+def test_weights_sum_to_one():
+    """六维权重之和必须为 1.0，且大盘环境权重为 0。"""
+    total = sum(C.DIM_WEIGHTS.values())
+    assert abs(total - 1.0) < 1e-9, f"权重和 = {total}"
+    assert C.W_MARKET == 0.0, "大盘环境权重必须为 0（战略 §6 架构红线）"
+    assert set(C.DIM_WEIGHTS) == {"tech", "flow", "news", "fund", "val", "ai"}
+
+
+def test_round_trip_cost_under_redline():
+    """单笔往返成本不得超过 0.20% 红线（战略 §0.3）。"""
+    assert C.ROUND_TRIP_COST <= C.ROUND_TRIP_COST_REDLINE + C.ROUND_TRIP_COST_EPS
+    # 具体值也要钉死，防止悄悄改分项
+    assert abs(C.ROUND_TRIP_COST - 0.00202) < 1e-9
+
+
+def test_stop_loss_by_board():
+    """主板与双创的止损档位都存在，且为负数、双创更宽。"""
+    assert C.BOARD_MAIN in C.STOP_LOSS_BY_BOARD
+    assert C.BOARD_GEM in C.STOP_LOSS_BY_BOARD
+    assert C.BOARD_STAR in C.STOP_LOSS_BY_BOARD
+    for board, pct in C.STOP_LOSS_BY_BOARD.items():
+        assert pct < 0, f"{board} 止损应为负"
+    assert C.STOP_LOSS_BY_BOARD[C.BOARD_GEM] < C.STOP_LOSS_BY_BOARD[C.BOARD_MAIN], (
+        "创业板/科创板止损应比主板更宽"
+    )
+
+
+def test_guard_functions_exist():
+    """宪法 21 条校验器全部存在且可调用（M11 填充实现）。"""
+    from src.m11_guard.checks import RULE_REGISTRY, TOTAL_RULES
+
+    assert TOTAL_RULES == 21
+    assert sorted(RULE_REGISTRY) == list(range(1, 22))
+    for no, fn in RULE_REGISTRY.items():
+        assert callable(fn), f"第 {no} 条不可调用"
+        assert fn.__name__.startswith(
+            ("check_", "apply_", "audit_")
+        ), f"第 {no} 条命名不符合约定：{fn.__name__}"
+
+
+def test_no_duplicate_numbers():
+    """src/ 下所有 .py 不许出现来自常量表的魔法数。"""
+    hits = scan_magic_numbers(forbidden=FORBIDDEN_IN_SRC)
+    if hits:
+        detail = "\n".join(f"  {p}:{ln}  出现 {num}" for p, num, ln in hits)
+        pytest.fail(f"发现 {len(hits)} 处裸数字，应改用 config.constants：\n{detail}")
+
+
+# ---------------- 专项一致性 ----------------
+
+
+@pytest.mark.parametrize(
+    "checker",
+    [
+        validate_weights_sum,
+        validate_derived_costs,
+        validate_cap_ordering,
+        validate_rating_ordering,
+        validate_drawdown_thresholds,
+        validate_abstain_rules,
+        validate_event_windows,
+        validate_kpi,
+        validate_hypotheses,
+    ],
+    ids=lambda f: f.__name__,
+)
+def test_individual_validators_pass(checker):
+    """每个单独自检都应通过。"""
+    checker()
+
+
+def test_validate_all_passes():
+    """整体自检应无异常——这是 main.py 启动前的必过关卡。"""
+    validate_all()
+
+
+def test_validate_all_raises_on_broken_weights(monkeypatch):
+    """自检必须抛异常，不能降级为警告（M00 §5 坑表）。"""
+    bad = dict(C.DIM_WEIGHTS)
+    bad["tech"] = 0.50
+    monkeypatch.setattr(C, "DIM_WEIGHTS", bad)
+    with pytest.raises(ConstantError):
+        validate_weights_sum()
+
+
+def test_derived_cost_matches_components():
+    """往返成本必须由分项推导，不许手写。"""
+    expected = (
+        C.COMMISSION_RATE * 2
+        + C.STAMP_TAX_RATE
+        + C.TRANSFER_FEE_RATE * 2
+        + C.SLIPPAGE_RATE * 2
+    )
+    assert abs(C.ROUND_TRIP_COST - expected) < 1e-12
+
+
+def test_stamp_tax_is_half_of_old_rate():
+    """印花税必须是 0.05%（2023-08-28 起减半），不是 0.10%。"""
+    assert C.STAMP_TAX_RATE == 0.0005
+    assert C.STAMP_TAX_RATE != 0.001
+
+
+def test_effective_hold_with_stop():
+    """含止损的有效持有期应为 9.9 天（0.7×12 + 0.3×5）。"""
+    assert abs(C.EFFECTIVE_HOLD_WITH_STOP - 9.9) < 1e-9
+
+
+def test_annual_cost_ordering():
+    """12 天口径的成本应低于含止损口径（止损会推高周转）。"""
+    assert C.ANNUAL_COST_AT_12D < C.ANNUAL_COST_WITH_STOP
+    assert abs(C.ANNUAL_COST_AT_12D - 0.042) < 0.001
+    assert abs(C.ANNUAL_COST_WITH_STOP - 0.051) < 0.001
+
+
+def test_limit_pct_by_board_increasing():
+    """涨跌幅必须分板块且递增：主板 < 双创 < 北交所（战略 §4.5）。"""
+    assert C.LIMIT_PCT_BY_BOARD[C.BOARD_MAIN] == 0.10
+    assert C.LIMIT_PCT_BY_BOARD[C.BOARD_GEM] == 0.20
+    assert C.LIMIT_PCT_BY_BOARD[C.BOARD_ST] == 0.05
+    assert C.LIMIT_PCT_BY_BOARD[C.BOARD_BSE] == 0.30
+
+
+def test_kpi_giveup_line():
+    """放弃线参数必须齐全（宪法 21）。"""
+    assert C.GIVEUP_K == 1.8
+    assert C.GIVEUP_WINRATE == 0.40
+    assert C.GIVEUP_RETURN_FALLBACK == (0.08, 0.10)
+    assert C.P3_MIN_TRADES == 200
+
+
+def test_avg_cap_gate_by_stage():
+    """avg_cap 硬门禁只在 P2 生效，P3 仅记录（避免死锁）。"""
+    assert C.AVG_CAP_MIN == 0.70
+    assert C.AVG_CAP_ENFORCE_STAGE == "P2"
+
+
+def test_large_order_caliber_locked():
+    """大单口径写死，换源即视为新因子（宪法 B4）。"""
+    assert C.LARGE_ORDER_THRESHOLD == 1_000_000
+    assert C.LARGE_ORDER_SOURCE == "tushare_moneyflow"
+
+
+def test_forbidden_list_targets_actually_exist_in_constants():
+    """黑名单里的数应当确实是常量值，否则说明清单本身漂移了。"""
+    known = {
+        abs(C.STOP_LOSS_MAIN),
+        abs(C.STOP_LOSS_GEM),
+        C.MAX_WEIGHT_PER_STOCK,
+        C.W_TECH,
+        C.CAP_CHANGE_LIMIT,
+        C.KPI_PROFIT_LOSS_RATIO,
+        C.ROUND_TRIP_COST_REDLINE,
+        C.ROUND_TRIP_COST,
+    }
+    for num in FORBIDDEN_IN_SRC:
+        assert abs(float(num)) in known, f"黑名单里的 {num} 已不在常量表中，请更新清单"

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stock-platform"
+version = "0.1.0"
+description = "A股选股交易平台 · 研究侧流水线（P0 骨架）"
+requires-python = ">=3.9"
+
+[tool.setuptools]
+packages = ["config", "src", "src.common", "src.m11_guard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["error::DeprecationWarning"]

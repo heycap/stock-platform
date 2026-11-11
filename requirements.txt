@@ -1,0 +1,10 @@
+# M00 阶段只需 pytest；数据相关依赖由 M01 引入，精确版本由 M12 冻结。
+# 安装：python -m pip install -r requirements.txt
+pytest>=8.0
+
+# ---- 以下由后续模块引入（先注释，避免 M00 装一堆用不上的包）----
+# pandas>=2.1
+# numpy>=1.26
+# tushare>=1.4
+# statsmodels>=0.14
+# jinja2>=3.1

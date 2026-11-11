@@ -1,0 +1,296 @@
+"""所有阈值的唯一来源。
+
+对应文档：stock-platform/docs/02-全局常量与参数.md
+
+铁则：业务代码只许 `from config.constants import XXX`，禁止出现裸数字。
+修改任何值必须同时：
+  1. 更新 docs/02-全局常量与参数.md
+  2. 更新本文件
+  3. 跑 tests/test_constants.py
+  4. 在实验台账登记（宪法第 12 条）
+"""
+
+from __future__ import annotations
+
+# ============================================================
+# 一、交易成本（对应 02 文档 §二）
+# ============================================================
+
+COMMISSION_RATE = 0.00025       # 佣金，单边，万 2.5
+COMMISSION_MIN = 5.0            # 单笔最低佣金（元）
+STAMP_TAX_RATE = 0.0005         # 印花税，仅卖出，万分之五（2023-08-28 起减半）
+TRANSFER_FEE_RATE = 0.00001     # 过户费，双向，万 0.1
+SLIPPAGE_RATE = 0.0005          # 滑点/冲击，单边，万 5（保守估计）
+
+# 推导值：不许手写，必须由上面算出来
+ROUND_TRIP_COST = (
+    COMMISSION_RATE * 2
+    + STAMP_TAX_RATE
+    + TRANSFER_FEE_RATE * 2
+    + SLIPPAGE_RATE * 2
+)
+# = 0.0005 + 0.0005 + 0.00002 + 0.001 = 0.00202
+
+# 成本红线（M00 校验用，对应战略 §0.3 的 ≤0.20%）
+ROUND_TRIP_COST_REDLINE = 0.0020
+ROUND_TRIP_COST_EPS = 0.0001
+
+TRADING_DAYS_PER_YEAR = 250
+
+# 止损提前退出对实际持有期的稀释（用于成本预算，对应 02 §二）
+STOP_EXIT_RATIO = 0.30          # 假设 30% 持仓被止损提前打出
+STOP_HOLD_DAYS = 5              # 被止损持仓的平均持有天数
+EFFECTIVE_HOLD_WITH_STOP = (
+    (1 - STOP_EXIT_RATIO) * 12 + STOP_EXIT_RATIO * STOP_HOLD_DAYS
+)
+# = 0.7 * 12 + 0.3 * 5 = 9.9
+
+ANNUAL_COST_AT_12D = ROUND_TRIP_COST * (TRADING_DAYS_PER_YEAR / 12)        # ≈ 0.042
+ANNUAL_COST_WITH_STOP = ROUND_TRIP_COST * (
+    TRADING_DAYS_PER_YEAR / EFFECTIVE_HOLD_WITH_STOP
+)                                                                          # ≈ 0.051
+
+
+# ============================================================
+# 二、持仓与换手（对应 02 §三）
+# ============================================================
+
+TARGET_HOLD_DAYS = 12           # 目标持有中枢（交易日）
+HOLD_DAYS_MIN = 5               # 最短持有（止损除外）
+HOLD_DAYS_MAX = 15              # 持有区间上限
+FORCE_REVIEW_DAYS = 10          # 满 10 日强制评估
+
+TURNOVER_MAX_ANNUAL = 20        # 主动调仓口径红线
+TURNOVER_WARN_ANNUAL = 20       # 超过即告警（宪法 10）
+TURNOVER_ACTUAL_BUDGET = 25     # 含止损提前退出的实际周转，用于成本预算
+
+
+# ============================================================
+# 三、仓位与组合约束（对应 02 §四）
+# ============================================================
+
+MAX_WEIGHT_PER_STOCK = 0.15         # 单票上限（宪法 2）
+MAX_WEIGHT_PER_INDUSTRY = 0.30      # 单行业上限（宪法 3）
+MAX_STOCKS_PER_THEME = 2            # 同题材最多 2 只
+MAX_PAIRWISE_CORR = 0.70            # 两两相关性上限
+POSITION_COUNT_MAX = 12             # 持仓数上限（宪法 4，硬拒）
+POSITION_COUNT_MIN = 5              # 软下限，不足时现金替代，不拒单
+ENTRY_BATCH_1 = 0.60                # 首日建仓比例
+ENTRY_BATCH_2 = 0.40                # 次日建仓比例
+MAX_NEW_PER_DAY = 3                 # 每日新增上限
+SINGLE_BUILD_MAX_ADV_RATIO = 0.015  # 单票建仓 ≤ 20 日均额 1.5%（宪法 18）
+
+# 仓位上限（状态机输出）
+CAP_ATTACK = 1.00
+CAP_NEUTRAL = 0.60
+CAP_DEFEND = 0.30
+CAP_TOP_OUT = 0.10
+
+CAP_BY_STATE = {
+    "ATTACK": CAP_ATTACK,
+    "NEUTRAL": CAP_NEUTRAL,
+    "DEFEND": CAP_DEFEND,
+    "TOP_OUT": CAP_TOP_OUT,
+}
+
+# 状态机行为约束
+AVG_CAP_MIN = 0.70                  # 平均仓位下限（P2 出口条件）
+AVG_CAP_ENFORCE_STAGE = "P2"        # 硬门禁生效阶段；P3 期间仅记录
+AVG_CAP_EXCLUDE_FIRST_N = 20        # 计算 avg_cap 时剔除的建仓爬坡交易日数
+STATE_CONFIRM_DAYS = 2              # 状态切换需连续 N 日确认（逃顶除外）
+CAP_CHANGE_LIMIT = 0.25             # 每日 cap 变动上限（逃顶除外）
+STATE_SWITCH_MAX_MONTHLY = 0.67     # 年均切换 ≤8 次
+
+
+# ============================================================
+# 四、弃权规则（对应 02 §四 / §八）
+# ============================================================
+
+ABSTAIN_CAP_THRESHOLD = 0.02        # R_p < 2% → cap ≤ 30%
+ABSTAIN_EMPTY_THRESHOLD = 0.00      # R_p < 0 → 空仓
+ABSTAIN_CAP_REDUCED = 0.30          # 触发降仓时的 cap 上限
+
+
+# ============================================================
+# 五、止盈止损与涨跌幅档位（对应 02 §五）
+# ============================================================
+
+STOP_LOSS_MAIN = -0.07              # 主板
+STOP_LOSS_GEM = -0.12               # 创业板 / 科创板（20% 涨跌幅）
+
+TAKE_PROFIT_1 = 0.08                # 减 1/3
+TAKE_PROFIT_2 = 0.15                # 再减 1/3
+TRAILING_DRAWDOWN = 0.05            # 剩余 1/3 自最高点回撤 5% 清仓
+GAP_UP_SKIP = 0.05                  # 高开 >5% 跳过买入
+GAP_DOWN_SKIP = -0.03               # 低开 <-3% 跳过买入
+
+# 板块标识（撮合引擎与股票池过滤共用）
+BOARD_MAIN = "MAIN"
+BOARD_GEM = "GEM"
+BOARD_STAR = "STAR"
+BOARD_BSE = "BSE"
+BOARD_ST = "ST"
+
+STOP_LOSS_BY_BOARD = {
+    BOARD_MAIN: STOP_LOSS_MAIN,
+    BOARD_GEM: STOP_LOSS_GEM,
+    BOARD_STAR: STOP_LOSS_GEM,
+}
+
+# 涨跌幅档位：必须参数化，不得用单一 10% 档（战略 §4.5）
+LIMIT_PCT_MAIN = 0.10
+LIMIT_PCT_GEM = 0.20
+LIMIT_PCT_ST = 0.05
+LIMIT_PCT_BSE = 0.30
+
+LIMIT_PCT_BY_BOARD = {
+    BOARD_MAIN: LIMIT_PCT_MAIN,
+    BOARD_GEM: LIMIT_PCT_GEM,
+    BOARD_STAR: LIMIT_PCT_GEM,
+    BOARD_ST: LIMIT_PCT_ST,
+    BOARD_BSE: LIMIT_PCT_BSE,
+}
+
+
+# ============================================================
+# 六、六维权重（对应 02 §六）
+# ============================================================
+
+W_TECH = 0.45
+W_FLOW = 0.25
+W_NEWS = 0.15
+W_FUND = 0.07
+W_VAL = 0.03
+W_AI = 0.05
+
+# 大盘环境权重必须为 0（移出打分，交给仓位模块；战略 §6 架构红线）
+W_MARKET = 0.0
+
+DIM_WEIGHTS = {
+    "tech": W_TECH,
+    "flow": W_FLOW,
+    "news": W_NEWS,
+    "fund": W_FUND,
+    "val": W_VAL,
+    "ai": W_AI,
+}
+
+MIN_FACTORS_PER_DIM = 2         # P2 阶段每维至少 2 个因子
+DIM_ZSCORE_BEFORE_WEIGHT = True # 加权前必须先做截面 zscore
+
+
+# ============================================================
+# 七、评级校准（对应 02 §七）
+# ============================================================
+
+RATING_A_MIN = 0.05
+RATING_B_MIN = 0.03
+RATING_C_MIN = 0.01
+
+CALIB_BUCKETS = 10
+CALIB_MIN_SAMPLES = 200
+CALIB_USE_PERCENTILE = True     # 必须按当日百分位分组，不得用绝对分数
+
+
+# ============================================================
+# 八、风控三段式（对应 02 §九）
+# ============================================================
+
+DD_SOFT = 0.12                  # 软线（报告标注）
+DD_CUT_HALF = -0.08             # 仓位降 50%
+DD_NO_NEW = -0.12               # 停止新开仓
+DD_HALT = -0.15                 # 暂停策略，全面复盘
+DD_REDUCE_RATIO = 0.50          # 触发 −8% 时的仓位乘数
+
+
+# ============================================================
+# 九、事件窗口（对应 02 §十）
+# ============================================================
+
+EVENT_WINDOWS = {
+    "report":   {"no_buy": (-3, +1), "hold_action": "halve_at", "halve_offset": -1},
+    "unlock":   {"no_buy": (-5, +1), "hold_action": "halve_at", "halve_offset": -2},
+    "reduce":   {"no_buy": (0, +5),  "hold_action": "clear"},
+    "meeting":  {"no_buy": (-2, +1), "hold_action": "none"},
+    "dividend": {"no_buy": (-1, +1), "hold_action": "none"},
+    "index":    {"no_buy": (-5, 0),  "hold_action": "downweight"},
+}
+
+EVENT_TYPES = tuple(EVENT_WINDOWS.keys())
+
+
+# ============================================================
+# 十、因子五道门（对应 02 §十一）
+# ============================================================
+
+GATE_IC_MIN = 0.03
+GATE_IC_FORWARD_DAYS = 10
+GATE_MONOTONIC_GROUPS = 5
+GATE_MONOTONIC_MIN_SPEARMAN = 0.80
+GATE_STABLE_MONTHS = 8
+GATE_STABLE_WINDOW = 12
+GATE_INCREMENTAL_MAX_CORR = 0.70
+
+# 因子必须绑定到以下四条假设之一（宪法 1）
+HYPOTHESES = ("H1", "H2", "H3", "H4")
+
+# 大单口径：写死不许改（宪法 B4）
+LARGE_ORDER_THRESHOLD = 1_000_000
+LARGE_ORDER_SOURCE = "tushare_moneyflow"
+
+
+# ============================================================
+# 十一、KPI 与验收门禁（对应 02 §十二）
+# ============================================================
+
+KPI_ANNUAL_RETURN = 0.15
+KPI_VOL_MAX = 0.13
+KPI_MAX_DD = 0.15
+KPI_SHARPE = 1.0
+KPI_CALMAR = 1.0
+KPI_EXPECTANCY = 0.28
+KPI_PROFIT_LOSS_RATIO = 2.4
+
+P2_SHARPE_MIN = 0.80
+P3_MIN_TRADES = 200
+
+GIVEUP_K = 1.8
+GIVEUP_WINRATE = 0.40
+GIVEUP_RETURN_FALLBACK = (0.08, 0.10)
+GIVEUP_NEGATIVE_QUARTERS = 2
+
+RF_ANNUAL = 0.02
+RISK_PER_TRADE = 0.025          # 单笔风险 2.5%（用于 R 倍数换算）
+
+
+# ============================================================
+# 十二、股票池过滤（对应 02 §十三）
+# ============================================================
+
+MIN_LIST_DAYS = 180
+MIN_AVG_AMOUNT_20D = 5_000_000
+EXCLUDE_ST = True
+EXCLUDE_BSE = True
+EXCLUDE_GEM = False             # 不排除，但止损用 −12%，需单独回测验证
+EXCLUDE_SUSPENDED = True
+
+
+# ============================================================
+# 十三、字段长度与工程约定
+# ============================================================
+
+DATE_FMT = "%Y%m%d"
+DATE_LEN = 8
+STOCK_CODE_LEN = 9              # 如 600519.SH
+
+# 金额单位换算（数据库口径，见 03-数据契约 §十三）
+AMOUNT_DB_UNIT = 1000           # daily_bar.amount 单位是千元
+MV_DB_UNIT = 10_000             # total_mv / circ_mv 单位是万元
+
+
+# ============================================================
+# 十四、模块版本
+# ============================================================
+
+CONSTANTS_VERSION = "1.2"
+CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"

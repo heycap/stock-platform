@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A股选股交易平台 · 项目甘特图</title>
+<style>
+  :root{
+    --bg:#0d1017; --panel:#141821; --panel2:#1a1f2b; --border:#252b39;
+    --text:#e6e9f0; --muted:#8a92a6; --dim:#5d6478;
+    --done:#3fb950; --p0:#58a6ff; --p1:#a371f7; --p2:#f0883e;
+    --p3:#f778ba; --p4:#39c5cf; --p5:#6e7681;
+    --warn:#e3b341; --danger:#f85149;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:13px; line-height:1.6; padding:32px 24px 64px;
+  }
+  .wrap{max-width:1560px;margin:0 auto}
+
+  /* ---------- header ---------- */
+  header{margin-bottom:28px}
+  h1{font-size:22px;font-weight:600;letter-spacing:.3px}
+  h1 span{color:var(--muted);font-weight:400;font-size:14px;margin-left:10px}
+  .sub{color:var(--muted);font-size:12.5px;margin-top:6px}
+
+  .stats{display:flex;gap:12px;margin-top:18px;flex-wrap:wrap}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 16px;min-width:132px}
+  .stat .k{color:var(--muted);font-size:11.5px;letter-spacing:.2px}
+  .stat .v{font-size:19px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .stat .v small{font-size:11.5px;color:var(--muted);font-weight:400;margin-left:3px}
+
+  /* ---------- legend ---------- */
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:22px 0 14px;font-size:12px;color:var(--muted)}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+  .legend .dia{width:9px;height:9px;border-radius:2px;transform:rotate(45deg);vertical-align:0}
+  .legend .blk{width:9px;height:9px;border-radius:50%;vertical-align:0}
+
+  /* ---------- chart ---------- */
+  .chart{background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .chart-inner{display:grid;grid-template-columns:330px 1fr;position:relative}
+
+  /* labels */
+  .labels{border-right:1px solid var(--border);background:var(--panel)}
+  .lbl-head{height:58px;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;
+    color:var(--muted);font-size:11.5px;letter-spacing:.4px;background:var(--panel2)}
+  .lbl-group{height:26px;display:flex;align-items:center;padding:0 16px;font-size:11.5px;color:var(--dim);
+    letter-spacing:.4px;background:var(--panel2);border-bottom:1px solid var(--border)}
+  .lbl-row{height:34px;display:flex;align-items:center;padding:0 16px 0 26px;border-bottom:1px solid rgba(37,43,57,.5);
+    font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;gap:8px}
+  .lbl-row.phase{height:40px;padding-left:16px;font-weight:600;font-size:13px;background:rgba(255,255,255,.015)}
+  .lbl-row .badge{font-size:10px;padding:1px 6px;border-radius:4px;background:var(--panel2);
+    border:1px solid var(--border);color:var(--muted);flex-shrink:0}
+  .lbl-row .badge.hot{border-color:rgba(248,81,73,.45);color:#ff8b82;background:rgba(248,81,73,.1)}
+  .lbl-row .badge.ok{border-color:rgba(63,185,80,.45);color:#6fdb84;background:rgba(63,185,80,.1)}
+  .lbl-row .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+
+  /* timeline */
+  .timeline{position:relative;overflow:hidden}
+  .tl-head{height:58px;border-bottom:1px solid var(--border);position:relative;background:var(--panel2)}
+  .tl-month{position:absolute;top:0;height:100%;border-left:1px solid var(--border);
+    font-size:11.5px;color:var(--muted);padding:8px 0 0 7px;letter-spacing:.3px}
+  .tl-grid{position:absolute;inset:0;pointer-events:none;z-index:1}
+  .rows{position:relative;z-index:2}
+  .tl-week{position:absolute;top:0;bottom:0;border-left:1px solid rgba(37,43,57,.55)}
+  .tl-today{position:absolute;top:0;bottom:0;width:1px;background:var(--danger);
+    box-shadow:0 0 8px rgba(248,81,73,.55);z-index:5}
+  .tl-today::before{content:"今天";position:absolute;top:0;left:5px;font-size:10.5px;
+    color:#ff8b82;background:rgba(248,81,73,.14);padding:2px 6px;border-radius:3px;white-space:nowrap}
+
+  .rows{position:relative}
+  .row{height:34px;border-bottom:1px solid rgba(37,43,57,.5);position:relative}
+  .row.phase{height:40px;background:rgba(255,255,255,.015)}
+  .row.group{height:26px;background:var(--panel2);border-bottom:1px solid var(--border)}
+
+  /* bars */
+  .bar{position:absolute;top:50%;transform:translateY(-50%);height:17px;border-radius:4px;
+    cursor:default;transition:filter .15s,box-shadow .15s}
+  .bar:hover{filter:brightness(1.25);box-shadow:0 0 0 1px rgba(255,255,255,.22)}
+  .bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px 0 0 4px;
+    background:rgba(255,255,255,.72)}
+  .bar .txt{position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:10.5px;
+    color:#0d1017;font-weight:600;white-space:nowrap;z-index:2;letter-spacing:.2px}
+  .bar.thin{height:13px}
+  .bar.ghost{opacity:.28;border:1px dashed rgba(255,255,255,.5);background:transparent!important}
+
+  /* milestone */
+  .ms{position:absolute;top:50%;width:10px;height:10px;transform:translate(-50%,-50%) rotate(45deg);
+    border-radius:2px;z-index:4;cursor:default}
+
+  /* blocker */
+  .blk{position:absolute;top:50%;width:9px;height:9px;border-radius:50%;transform:translate(-50%,-50%);
+    background:var(--danger);box-shadow:0 0 0 3px rgba(248,81,73,.2);z-index:6;cursor:default}
+
+  /* tooltip */
+  #tip{position:fixed;z-index:99;pointer-events:none;background:#1e2430;border:1px solid #333c4e;
+    border-radius:7px;padding:9px 12px;font-size:12px;color:var(--text);max-width:340px;
+    box-shadow:0 8px 28px rgba(0,0,0,.55);opacity:0;transition:opacity .12s;line-height:1.55}
+  #tip b{color:#fff;font-weight:600}
+  #tip .t-meta{color:var(--muted);font-size:11.5px;margin-top:4px}
+
+  /* notes */
+  .notes{margin-top:26px;display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+  .note{background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--p5);
+    border-radius:8px;padding:14px 16px}
+  .note.warn{border-left-color:var(--warn)}
+  .note.danger{border-left-color:var(--danger)}
+  .note.ok{border-left-color:var(--done)}
+  .note h4{font-size:12.5px;font-weight:600;margin-bottom:7px;letter-spacing:.2px}
+  .note p{font-size:12px;color:var(--muted);line-height:1.65}
+  .note ul{margin:6px 0 0 16px;font-size:12px;color:var(--muted)}
+  .note li{margin-bottom:3px}
+  .note code{background:rgba(255,255,255,.06);padding:1px 5px;border-radius:3px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#c9d1e0}
+
+  footer{margin-top:26px;color:var(--dim);font-size:11.5px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>A股选股交易平台 · 项目甘特图<span>2026-11-12 起</span></h1>
+    <div class="sub">按战略方针 v1.8 的 P0–P5 路线图排布。条形长度 = 预计工期，菱形 = 里程碑，红点 = 开工阻塞项。</div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">总工期</div><div class="v">≈7 个月<small>至 P4 结束</small></div></div>
+      <div class="stat"><div class="k">已完成</div><div class="v" style="color:var(--done)">2 / 7<small>阶段</small></div></div>
+      <div class="stat"><div class="k">当前阶段</div><div class="v" style="color:var(--p0)">P0 地基</div></div>
+      <div class="stat"><div class="k">不可压缩</div><div class="v" style="color:var(--p3)">3 个月<small>P3 等 200 笔</small></div></div>
+      <div class="stat"><div class="k">开工阻塞</div><div class="v" style="color:var(--danger)">2 项<small>T03 / T04</small></div></div>
+    </div>
+
+    <div class="legend">
+      <span><i style="background:var(--done)"></i>已完成</span>
+      <span><i style="background:var(--p0)"></i>P0 地基</span>
+      <span><i style="background:var(--p1)"></i>P1 单因子</span>
+      <span><i style="background:var(--p2)"></i>P2 组合</span>
+      <span><i style="background:var(--p3)"></i>P3 模拟盘</span>
+      <span><i style="background:var(--p4)"></i>P4 小资金</span>
+      <span><i class="dia" style="background:#fff"></i>里程碑</span>
+      <span><i class="blk" style="background:var(--danger)"></i>阻塞项</span>
+    </div>
+  </header>
+
+  <div class="chart">
+    <div class="chart-inner">
+      <div class="labels" id="labels">
+        <div class="lbl-head">阶段 / 模块 · 工期</div>
+      </div>
+      <div class="timeline" id="timeline">
+        <div class="tl-head" id="head"></div>
+        <div class="rows" id="rows"></div>
+        <div class="tl-grid" id="grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="note ok">
+      <h4>已完成 · 文档与设计</h4>
+      <p>战略方针 v1.8（九轮修订，口径自洽）+ 工程文档包 v1.2（19 份，含模块规格、数据契约、常量表、TODO 13 项）。<strong>零行代码。</strong></p>
+    </div>
+    <div class="note danger">
+      <h4>⚠ 开工阻塞 · T03 / T04</h4>
+      <p><strong>T04 起始资金</strong>未定：A 股 100 股起，若资金 &lt;100 万，等权 8 只（每只 ≤12.5 万）买不起茅台一手（约 17 万），等权方案可能整体不成立。</p>
+      <p style="margin-top:6px"><strong>T03 标的池</strong>未定：排除双创+北交所后实际只剩主板约 3000 只，需确认是否为原意。</p>
+    </div>
+    <div class="note warn">
+      <h4>P0 是唯一能挡住的关口</h4>
+      <p>手工对账 <code>20 笔</code> 与 <code>PIT 连续 30 日无断档</code> 是硬门禁。P0 不做完，P1 之后所有回测结论都不可信——这是全项目成本最低、收益最高的一段。</p>
+    </div>
+    <div class="note" style="border-left-color:var(--p3)">
+      <h4>P3 三个月无法压缩</h4>
+      <p>不是开发时间，是<strong>等 200 笔样本</strong>。按 20 次/年换手、8–12 只持仓，约需 3 个月攒够。这段时间只能做监控和复盘，不能加速。</p>
+    </div>
+    <div class="note warn">
+      <h4>P2 有一个前置验证，建议提前</h4>
+      <p>用指数日线粗测状态机的 <code>avg_cap × 回撤</code> 可行域，不涉及选股，M01 数据一到就能做。若发现可行域不存在，能早两个月知道。</p>
+    </div>
+    <div class="note">
+      <h4>P4 之后的判断依据</h4>
+      <p>P4 看的是<strong>滑点与成交率</strong>（与模拟盘偏差 &lt;20%），不是收益。P5 看的是<strong>容量</strong>。两者都不该用收益当唯一标准。</p>
+    </div>
+  </div>
+
+  <footer>数据来源：stock-platform/docs/01-路线图与验收.md · docs/TODO.md｜日期为工期估算，非承诺</footer>
+</div>
+
+<div id="tip"></div>
+
+<script>
+(function(){
+  const START = new Date(2026,9,26);    // 2026-10-26 周一
+  const END   = new Date(2027,5,20);    // 2027-06-20
+  const DAY = 86400000;
+  const totalDays = (END - START) / DAY;
+
+  const d   = s => { const a = s.split('-').map(Number); return new Date(a[0],a[1]-1,a[2]); };
+  const fmt = dt => `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+  const pct = s => ((d(s) - START) / DAY) / totalDays * 100;
+  const span = (a,b) => pct(b) - pct(a);
+  const dur = (s,e) => Math.max(1, Math.round((d(e)-d(s))/DAY));
+
+  const V = { done:'--done', p0:'--p0', p1:'--p1', p2:'--p2', p3:'--p3', p4:'--p4', p5:'--p5' };
+  const col = k => getComputedStyle(document.documentElement).getPropertyValue(V[k]||V.p5).trim();
+
+  // ===== 数据 =====
+  const rows = [
+    {type:'group', label:'已完成 · 准备阶段'},
+    {type:'phase', label:'阶段 0 · 文档与设计', key:'done', s:'2026-11-01', e:'2026-11-12', prog:100, sub:'已完成'},
+    {type:'bar',   label:'  战略方针 v1.8（九轮修订）', key:'done', s:'2026-11-08', e:'2026-11-12', prog:100},
+    {type:'bar',   label:'  工程文档包 v1.2（19 份）', key:'done', s:'2026-11-11', e:'2026-11-12', prog:100},
+
+    {type:'group', label:'P0 地基 · 约 3 周（当前）'},
+    {type:'phase', label:'阶段 P0 · 数据与撮合', key:'p0', s:'2026-11-13', e:'2026-12-07', prog:0, sub:'3.5 周', ms:[{d:'2026-12-07', t:'P0 通过'}]},
+    {type:'bar',   label:'  M00 工程骨架', key:'p0', s:'2026-11-13', e:'2026-11-15', prog:0},
+    {type:'bar',   label:'  M01 数据接入（8 张表）', key:'p0', s:'2026-11-15', e:'2026-11-22', prog:0},
+    {type:'bar',   label:'  M02 PIT 快照 + 事件表', key:'p0', s:'2026-11-22', e:'2026-11-28', prog:0},
+    {type:'bar',   label:'  M03 撮合模拟器（核心）', key:'p0', s:'2026-11-24', e:'2026-12-01', prog:0},
+    {type:'bar',   label:'  手工对账 20 笔', key:'p0', s:'2026-12-01', e:'2026-12-03', prog:0, thin:true},
+    {type:'bar',   label:'  M12 数据层集成（锁环境+回补历史）', key:'p0', s:'2026-12-02', e:'2026-12-07', prog:0},
+
+    {type:'group', label:'P1 单因子 · 2–4 周'},
+    {type:'phase', label:'阶段 P1 · 验证 H1–H4', key:'p1', s:'2026-12-08', e:'2026-12-31', prog:0, sub:'3.5 周', ms:[{d:'2026-12-31', t:'P1 通过'}]},
+    {type:'bar',   label:'  4 个起步因子（H1–H4）', key:'p1', s:'2026-12-08', e:'2026-12-20', prog:0},
+    {type:'bar',   label:'  五道门检验', key:'p1', s:'2026-12-14', e:'2026-12-28', prog:0},
+
+    {type:'group', label:'P2 组合 · 2–3 周'},
+    {type:'phase', label:'阶段 P2 · 打分 / 择时 / 回测', key:'p2', s:'2027-01-01', e:'2027-01-24', prog:0, sub:'3.5 周', ms:[{d:'2027-01-24', t:'P2 通过'}]},
+    {type:'bar',   label:'  M05 打分 + 校准曲线', key:'p2', s:'2027-01-01', e:'2027-01-09', prog:0},
+    {type:'bar',   label:'  M06 组合约束 + 论点卡', key:'p2', s:'2027-01-06', e:'2027-01-14', prog:0},
+    {type:'bar',   label:'  M07 状态机（标定阈值）', key:'p2', s:'2027-01-08', e:'2027-01-17', prog:0},
+    {type:'bar',   label:'  M08 回测 + Brinson 归因', key:'p2', s:'2027-01-10', e:'2027-01-19', prog:0},
+    {type:'bar',   label:'  avg_cap × 回撤 二维标定', key:'p2', s:'2027-01-16', e:'2027-01-21', prog:0, thin:true},
+    {type:'bar',   label:'  M12 全链路集成 + 冒烟测试', key:'p2', s:'2027-01-19', e:'2027-01-24', prog:0},
+
+    {type:'group', label:'P3 模拟盘 · 3 个月（不可压缩）'},
+    {type:'phase', label:'阶段 P3 · 纸面交易等 200 笔', key:'p3', s:'2027-01-25', e:'2027-04-25', prog:0, sub:'90 天', ms:[{d:'2027-04-25', t:'200 笔达标'}]},
+    {type:'bar',   label:'  M10 每日流水线 + 报告', key:'p3', s:'2027-01-25', e:'2027-02-06', prog:0},
+    {type:'bar',   label:'  M11 宪法 21 条校验', key:'p3', s:'2027-01-30', e:'2027-02-14', prog:0},
+    {type:'bar',   label:'  每日跑 daily（累积样本）', key:'p3', s:'2027-02-05', e:'2027-04-25', prog:0},
+
+    {type:'group', label:'P4 小资金实盘 · 1–2 月'},
+    {type:'phase', label:'阶段 P4 · 5–10% 仓位', key:'p4', s:'2027-04-26', e:'2027-06-10', prog:0, sub:'6.5 周', ms:[{d:'2027-06-10', t:'P4 通过'}]},
+    {type:'bar',   label:'  成交回填 + 滑点偏差对比', key:'p4', s:'2027-04-26', e:'2027-06-10', prog:0},
+
+    {type:'group', label:'P5 扩容 · 持续'},
+    {type:'phase', label:'阶段 P5 · 提升仓位与标的池', key:'p5', s:'2027-06-11', e:'2027-06-20', prog:0, sub:'持续'},
+  ];
+
+  const blockers = [
+    {s:'2026-11-12', txt:'<b>T04 起始资金未定</b><div class="t-meta">A 股 100 股起。资金 &lt;100 万时，等权 8 只每只 ≤12.5 万，买不起茅台一手（约 17 万）。等权方案可能整体不成立。</div>'},
+    {s:'2026-11-14', txt:'<b>T03 标的池未定</b><div class="t-meta">排除双创+北交所后实际只剩主板约 3000 只。M01 的 universe 参数依赖它。</div>'},
+  ];
+
+  // ===== labels =====
+  const labelsEl = document.getElementById('labels');
+  rows.forEach(r=>{
+    const el = document.createElement('div');
+    if(r.type==='group'){ el.className='lbl-group'; el.textContent=r.label; }
+    else if(r.type==='phase'){
+      el.className='lbl-row phase';
+      el.innerHTML = `<span class="dot" style="background:${col(r.key)}"></span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${r.label}</span>
+        <span class="badge ${r.prog===100?'ok':''}">${r.sub}</span>`;
+    } else { el.className='lbl-row'; el.textContent=r.label; }
+    labelsEl.appendChild(el);
+  });
+
+  // ===== rows =====
+  const rowsEl = document.getElementById('rows');
+  const phaseRowEls = [];
+  rows.forEach(r=>{
+    const el = document.createElement('div');
+    el.className = 'row' + (r.type==='phase'?' phase':r.type==='group'?' group':'');
+
+    if(r.type==='bar'||r.type==='phase'){
+      const b = document.createElement('div');
+      b.className = 'bar' + (r.thin?' thin':'');
+      b.style.left  = pct(r.s)+'%';
+      b.style.width = span(r.s,r.e)+'%';
+      b.style.background = col(r.key);
+      if(r.prog>0){
+        const f = document.createElement('div');
+        f.className='fill'; f.style.width=r.prog+'%';
+        f.style.background='rgba(255,255,255,.88)';
+        b.appendChild(f);
+      }
+      if(span(r.s,r.e) > 5.5){
+        const t = document.createElement('div'); t.className='txt';
+        t.textContent = dur(r.s,r.e)+'d';
+        b.appendChild(t);
+      }
+      b.dataset.tip = `<b>${r.label.trim()}</b><div class="t-meta">${r.s} → ${r.e}　${dur(r.s,r.e)} 天${r.prog?`　进度 ${r.prog}%`:''}</div>`;
+      el.appendChild(b);
+    }
+
+    // 里程碑挂在阶段行右端
+    if(r.type==='phase' && r.ms){
+      r.ms.forEach(m=>{
+        const dm = document.createElement('div');
+        dm.className='ms'; dm.style.left = pct(m.d)+'%';
+        dm.style.background = col(r.key);
+        dm.style.outline = '1.5px solid #0d1017';
+        dm.dataset.tip = `<b>里程碑 · ${m.t}</b><div class="t-meta">${m.d}</div>`;
+        el.appendChild(dm);
+      });
+    }
+
+    rowsEl.appendChild(el);
+    if(r.type==='phase') phaseRowEls.push({key:r.key, el});
+  });
+
+  // 阻塞点挂在 P0 阶段行
+  const p0row = phaseRowEls.find(p=>p.key==='p0');
+  if(p0row){
+    blockers.forEach(bk=>{
+      const bl = document.createElement('div');
+      bl.className='blk';
+      bl.style.left = pct(bk.s)+'%';
+      bl.dataset.tip = bk.txt;
+      p0row.el.appendChild(bl);
+    });
+  }
+
+  // ===== 月份标签 + 周网格 =====
+  const headEl = document.getElementById('head');
+  const gridEl = document.getElementById('grid');
+  const cur = new Date(START);
+  let lastM = -1;
+  while(cur <= END){
+    const dstr = fmt(cur);
+    // 周网格（每周一）
+    if(cur.getDay()===1){
+      const w = document.createElement('div');
+      w.className='tl-week'; w.style.left = pct(dstr)+'%';
+      gridEl.appendChild(w);
+    }
+    // 月份标签
+    if(cur.getMonth()!==lastM && (lastM===-1 || cur.getDate()<=7)){
+      lastM = cur.getMonth();
+      const mo = document.createElement('div');
+      mo.className='tl-month'; mo.style.left = pct(dstr)+'%';
+      mo.textContent = `${cur.getFullYear()}.${String(cur.getMonth()+1).padStart(2,'0')}`;
+      headEl.appendChild(mo);
+    }
+    cur.setDate(cur.getDate()+1);
+  }
+
+  // ===== 今天线 =====
+  const line = document.createElement('div');
+  line.className='tl-today';
+  line.style.left = pct('2026-11-12')+'%';
+  line.style.top = '58px';
+  document.getElementById('timeline').appendChild(line);
+
+  // ===== tooltip =====
+  const tip = document.getElementById('tip');
+  document.addEventListener('mousemove', ev=>{
+    const el = ev.target.closest('[data-tip]');
+    if(!el){ tip.style.opacity=0; return; }
+    tip.innerHTML = el.dataset.tip;
+    tip.style.opacity = 1;
+    let x = ev.clientX + 16, y = ev.clientY + 16;
+    const r = tip.getBoundingClientRect();
+    if(x + r.width  > innerWidth  - 12) x = ev.clientX - r.width  - 16;
+    if(y + r.height > innerHeight - 12) y = ev.clientY - r.height - 16;
+    tip.style.left = x+'px'; tip.style.top = y+'px';
+  });
+})();
+</script>
+</body>
+</html>

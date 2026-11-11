@@ -1,0 +1,7 @@
+# 统一按 LF 存储，避免 Windows 下 CRLF 让 diff 全是行尾噪声
+* text=auto eol=lf
+
+# 二进制
+*.db binary
+*.png binary
+*.jpg binary
