@@ -262,10 +262,19 @@ def validate_pool_params() -> None:
         "池子必须按月末快照重平衡，否则回测会出现「今天入池、昨天不在」的前视偏差",
     )
     _check(C.ADV_WINDOW >= 5, f"ADV 窗口过短（{C.ADV_WINDOW} 日），易被单日异常成交额扰动")
+    _check(
+        C.POOL_SNAPSHOT_LEAD_DAYS >= C.ADV_WINDOW,
+        f"拉数提前量（{C.POOL_SNAPSHOT_LEAD_DAYS} 天）须 ≥ ADV 窗口"
+        f"（{C.ADV_WINDOW} 日），否则首个快照算不出日均成交额",
+    )
+    _check(
+        C.ST_SOURCE in C.ST_SOURCE_ALLOWED,
+        f"ST_SOURCE 必须是 {C.ST_SOURCE_ALLOWED} 之一，实际 {C.ST_SOURCE!r}",
+    )
 
 
 def validate_capital_params() -> None:
-    """资金规模参数（v1.4 新增，对应 02 §2.1）。"""
+    """资金规模参数（v1.4 新增，对应 02 §2.1 / §2.2）。"""
     _check(
         abs(C.MIN_TICKET_FOR_RATE - C.COMMISSION_MIN / C.COMMISSION_RATE) < 1e-9,
         "MIN_TICKET_FOR_RATE 必须由 COMMISSION_MIN / COMMISSION_RATE 推导，不得手写",
@@ -275,11 +284,21 @@ def validate_capital_params() -> None:
         "MIN_VIABLE_CAPITAL 必须等于 MIN_TICKET_FOR_RATE × 8（8 只等权）",
     )
     _check(C.CAPITAL > 0, "CAPITAL 必须为正")
-    # 当前资金不足是**已知事实**，不报错但要能查出来——由报告层提示，不在启动时拦。
-    # 这里只保证两者关系没被写反。
+
+    # 三个资金口径的关系（02 §2.2）：回测口径必须够 8 只等权的单笔门槛，
+    # 否则回测本身就在用小资金假设，测出来的结论不可迁移。
     _check(
-        C.MIN_VIABLE_CAPITAL >= C.CAPITAL or C.CAPITAL > C.MIN_VIABLE_CAPITAL,
-        "资金规模常量关系异常",
+        C.BACKTEST_CAPITAL >= C.MIN_VIABLE_CAPITAL,
+        f"BACKTEST_CAPITAL（{C.BACKTEST_CAPITAL:,}）须 ≥ MIN_VIABLE_CAPITAL"
+        f"（{C.MIN_VIABLE_CAPITAL:,}），否则回测用的是小资金假设",
+    )
+    _check(
+        C.PILOT_CAPITAL == C.CAPITAL,
+        "PILOT_CAPITAL 应等于 CAPITAL（辅账本模拟的就是真实资金量）",
+    )
+    _check(
+        C.PILOT_CAPITAL < C.BACKTEST_CAPITAL,
+        "辅账本资金应小于主账本，两者是不同口径",
     )
 
 

@@ -250,3 +250,30 @@ def test_forbidden_list_targets_actually_exist_in_constants():
     }
     for num in FORBIDDEN_IN_SRC:
         assert abs(float(num)) in known, f"黑名单里的 {num} 已不在常量表中，请更新清单"
+
+
+# ---------------- v1.5：资金口径与数据源 ----------------
+
+def test_three_capital_calibers_distinct():
+    """三个资金口径不许混用（02 §2.2）。"""
+    assert C.BACKTEST_CAPITAL == 1_000_000
+    assert C.PILOT_CAPITAL == 20_000
+    assert C.CAPITAL == C.PILOT_CAPITAL
+    # 回测口径必须够 8 只等权的单笔门槛，否则回测用的是小资金假设
+    assert C.BACKTEST_CAPITAL >= C.MIN_VIABLE_CAPITAL
+    assert C.PILOT_CAPITAL < C.BACKTEST_CAPITAL
+
+
+def test_snapshot_lead_days_covers_adv_window():
+    """拉数提前量必须 ≥ ADV 窗口，否则首个快照全池为空。"""
+    assert C.POOL_SNAPSHOT_LEAD_DAYS >= C.ADV_WINDOW
+    assert C.POOL_SNAPSHOT_LEAD_DAYS == 60
+
+
+def test_st_source_declared():
+    """ST 数据源必须显式声明，不许留空——空着就意味着没人想清楚过。"""
+    assert C.ST_SOURCE in C.ST_SOURCE_ALLOWED
+    assert C.ST_SOURCE == "namechange", (
+        "首选 namechange；若无权限需降级为 limit_price，"
+        "并同步修改此断言与报告中的标注"
+    )

@@ -58,6 +58,13 @@ MIN_TICKET_FOR_RATE = COMMISSION_MIN / COMMISSION_RATE      # = 20_000 元
 # 实际可投入资金（老板 2026-11-12 定）。
 CAPITAL = 20_000
 
+# --- 三个资金口径，不许混用（对应 02 §2.2）---
+# 回测与 P3 主账本：判"策略成不成立"，与真实资金解耦。
+BACKTEST_CAPITAL = 1_000_000
+# P3 辅账本：用真实资金量预演，暴露"买不进、佣金吃掉一半"这类执行问题。
+# 不参与 P3 验收，只供 P4 资金决策参考。
+PILOT_CAPITAL = 20_000
+
 # 使佣金下限不主导 8 只等权成本所需的最小本金 = MIN_TICKET_FOR_RATE × 8
 MIN_VIABLE_CAPITAL = MIN_TICKET_FOR_RATE * 8                # = 160_000 元
 
@@ -310,6 +317,16 @@ ADV_WINDOW = 20                     # 日均成交额均值窗口（交易日）
 POOL_MIN_TOTAL_MV = 3_000_000_000   # 总市值下限 30 亿元（**暂定**，待 T15 用实测分布定稿）
 POOL_REBALANCE = "month_end"        # 池子按月末快照重平衡，期内固定
 POOL_SNAPSHOT_TABLE = "pool_snapshot"
+# 拉数起始日必须早于回测起始日的天数：20 日均成交额 + 缓冲。
+# 两者相等会导致第一个快照的 ADV 无数据，全池为空。
+POOL_SNAPSHOT_LEAD_DAYS = 60
+
+# --- ST 时点判定的数据源（对应 M01 §7.2.1）---
+# "namechange" = A 方案（首选，直接给名称变更历史）
+# "limit_price" = B 方案（降级：用 limit_up/pre_close ≈ 1.05 反推，仅主板可靠）
+# 报告必须显示实际使用的方案；为空视为配置错误。
+ST_SOURCE = "namechange"
+ST_SOURCE_ALLOWED = ("namechange", "limit_price")
 
 
 # ============================================================
