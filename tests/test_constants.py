@@ -277,3 +277,29 @@ def test_st_source_declared():
         "首选 namechange；若无权限需降级为 limit_price，"
         "并同步修改此断言与报告中的标注"
     )
+
+
+# ---------------- v1.6：P3 辅账本门槛（门槛 B） ----------------
+
+def test_pilot_thresholds_sane():
+    """四项门槛必须能真的区分"行"与"不行"。"""
+    assert 0 < C.PILOT_EXEC_RATE_MIN <= 1
+    assert 0 < C.PILOT_WEIGHT_DEV_MAX <= 1
+    assert C.PILOT_EXPECTANCY_MIN >= 0, "辅账本不许允许亏损上实盘"
+    # 成本上限必须高于基准成本，否则门槛永远达标 = 形同虚设
+    assert C.PILOT_COST_MAX > C.ROUND_TRIP_COST
+
+
+def test_two_worst_case_costs_bracket_pilot_cost_max():
+    """两种持仓数的成本要分列门槛两侧，否则门槛没有区分力。
+
+    2 万 / 3 只 ≈ 0.302%（应能过）；2 万 / 8 只 ≈ 0.552%（必须不过）。
+    """
+    def cost(per):
+        comm = max(per * C.COMMISSION_RATE, C.COMMISSION_MIN) / per
+        return comm * 2 + C.STAMP_TAX_RATE + C.TRANSFER_FEE_RATE * 2 + C.SLIPPAGE_RATE * 2
+
+    cost_3 = cost(C.PILOT_CAPITAL / 3)
+    cost_8 = cost(C.PILOT_CAPITAL / 8)
+    assert cost_3 < C.PILOT_COST_MAX, f"3 只成本 {cost_3:.4f} 应低于门槛"
+    assert cost_8 > C.PILOT_COST_MAX, f"8 只成本 {cost_8:.4f} 应高于门槛"

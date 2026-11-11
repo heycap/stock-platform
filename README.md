@@ -94,6 +94,7 @@ stock-platform/
     ├── CHANGELOG-v1.3.md             文档第三轮修订（铁则④：判断必须落笔）
     ├── CHANGELOG-v1.4.md             文档第四轮修订（池子设计 + 2 万元实况）
     ├── CHANGELOG-v1.5.md             文档第五轮修订（ST 数据源 + P3 双账本）
+    ├── CHANGELOG-v1.6.md             ★ 文档第六轮修订（2 万无解证明 + 可迁移性）
     ├── CHANGELOG-code-v0.1.0.md      代码侧变更（M00 完成记录）
     ├── CHANGELOG-code-v0.1.1.md      代码侧变更（常量表与文档对齐，M01 前置）
     ├── modules/
@@ -121,7 +122,7 @@ stock-platform/
 cd stock-platform
 python -m pip install -r requirements.txt   # M00 阶段只需 pytest
 python main.py --help                       # 三个子命令
-python -m pytest -q                         # 52 项，应全绿
+python -m pytest -q                         # 54 项，应全绿
 ```
 
 `daily` / `backtest` / `report` 目前只做 preflight 常量自检后抛 `NotImplementedError`——**这是刻意的**，M01 之前不该有任何"看起来能跑"的假输出。
@@ -148,8 +149,8 @@ python -m pytest -q                         # 52 项，应全绿
 | 项目 | 状态 |
 | --- | --- |
 | 战略方针 | v1.8，九轮修订，口径已自洽（见文末修订记录） |
-| 工程文档 | 本包，v1.5（见 `docs/CHANGELOG-v1.5.md`） |
-| 代码 | **M00 完成 + 常量对齐**（v0.1.2，52 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
+| 工程文档 | 本包，v1.6（见 `docs/CHANGELOG-v1.6.md`） |
+| 代码 | **M00 完成 + 常量对齐**（v0.1.3，54 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
 | 待决策 | 15 项，见 `docs/TODO.md`（T03 已定；T15 市值门槛为 M01 唯一未定参数） |
 | 数据源 | Tushare 2000 积分档（≈¥17/月），密钥未配置 |
 | 实盘 | 禁止。须先通过 P3（模拟盘 200 笔） |

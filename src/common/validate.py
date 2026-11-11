@@ -301,6 +301,25 @@ def validate_capital_params() -> None:
         "辅账本资金应小于主账本，两者是不同口径",
     )
 
+    # P3 辅账本四项门槛（01 路线图 §五 门槛 B）
+    for name, val in (
+        ("PILOT_EXEC_RATE_MIN", C.PILOT_EXEC_RATE_MIN),
+        ("PILOT_WEIGHT_DEV_MAX", C.PILOT_WEIGHT_DEV_MAX),
+    ):
+        _check(0 < val <= 1, f"{name} 应为 (0,1] 的比例，实际 {val}")
+    # 成本上限必须确实高于基准成本，否则门槛等于失效（永远达标或永远不达标）
+    _check(
+        C.PILOT_COST_MAX > C.ROUND_TRIP_COST,
+        f"PILOT_COST_MAX（{C.PILOT_COST_MAX}）须 > ROUND_TRIP_COST"
+        f"（{C.ROUND_TRIP_COST}），否则辅账本成本门槛没有意义",
+    )
+    # 2 万本金下 8 只的成本已超上限，说明该门槛对"8 只"是必然不达标——
+    # 这正是它要表达的事实：2 万做不了 8 只。
+    _check(
+        C.PILOT_EXPECTANCY_MIN >= 0,
+        "辅账本期望值门槛不应设为负数（那等于允许亏损上实盘）",
+    )
+
 
 def validate_all() -> None:
     """启动自检入口。任何一条不过就抛 ConstantError。"""
