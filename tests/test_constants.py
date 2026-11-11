@@ -393,3 +393,77 @@ def test_ideal_line_equals_min_viable():
     assert C.CAPITAL_IDEAL_LINE == C.MIN_VIABLE_CAPITAL
     # 且 16 万时确实回到常数成本
     assert abs(C.round_trip_cost(C.CAPITAL_IDEAL_LINE / 8) - C.ROUND_TRIP_COST) < 1e-12
+
+
+# ---------------- v1.10：两套风控口径仲裁（T17 决议） ----------------
+
+def test_halt_policy_calibers():
+    """三条口径必须是已定值，不许留空（留空意味着实现时各写各的）。"""
+    assert C.ACCOUNT_HALT_BASIS == "initial_capital", "熔断按初始资金，不按峰值"
+    assert C.HALT_POLICY == "strict"
+    assert C.HALT_MERGE_WITH_DRAWDOWN is False
+
+
+def test_should_halt_scenario_b_account_profitable():
+    """核心场景 B：账户还赚 5.5%，但组合从峰值回撤 12%。
+
+    这是最容易被实现错的一个——只看账户盈亏会得出「不用停」，
+    实际必须停。这条测试钉住「取严」不是口号。
+    """
+    cap = 20_000 * 1.055          # 假设起点 2 万，峰值 2.4 万，现 2.11 万
+    # 账户口径只到 YELLOW（告警，不停开新仓）——注意 2 万/7 只本身已是 YELLOW，
+    # 所以这个场景里账户侧永远不会喊停，只有组合回撤能发现该停手。
+    assert C.account_halt_level(cap, 7) == "YELLOW"
+    r = C.should_halt_new_position("YELLOW", "HALT")
+    assert r["halt"] is True, "组合回撤触发时必须停，即使账户还赚钱"
+    assert r["reasons"] == ["组合回撤=HALT"]
+
+
+def test_should_halt_scenario_d_drawdown_worse():
+    """场景 D：从 2.6 万跌到 1.66 万，组合 -36%，账户仅 -17%。
+
+    严重度必须取两个机制中更严重的那个，而不是账户口径。
+    """
+    # 亏 20% → 16,000 元，年化成本 12.3%，刚好踩进 ORANGE
+    assert C.account_halt_level(16_000, 7) == "ORANGE"
+    r = C.should_halt_new_position(
+        C.account_halt_level(16_000, 7),
+        "PAUSE",                            # 回撤 -36%，已超 -15%
+    )
+    assert r["halt"] is True
+    assert r["severity"] == 3               # PAUSE 的严重度
+    assert len(r["reasons"]) == 2, "两个机制都触发时，两条原因都要记"
+
+
+def test_should_halt_records_both_states():
+    """即使只有一个触发，另一个的状态也要记下来——复盘时要能回答「它为什么没触发」。"""
+    r = C.should_halt_new_position("YELLOW", "HALT")
+    assert r["halt"] is True
+    assert r["both"] == {"account": "YELLOW", "drawdown": "HALT"}
+    assert r["reasons"] == ["组合回撤=HALT"], "未触发的机制不该进 reasons"
+
+
+def test_should_halt_not_triggered():
+    """都不触发时不拦（2.4 万跌到 2.16 万：回撤 -10%、账户还赚 8%）。"""
+    r = C.should_halt_new_position("NORMAL", "REDUCE")
+    assert r["halt"] is False
+    assert r["reasons"] == []
+
+
+def test_should_halt_rejects_unknown_level():
+    """拼错的级别必须抛异常，不许当 NORMAL 静默放过。"""
+    import pytest
+    with pytest.raises(ValueError):
+        C.should_halt_new_position("ORANGE2", "OK")
+    with pytest.raises(ValueError):
+        C.should_halt_new_position("NORMAL", "HALF")
+
+
+def test_halt_red_is_tighter_than_target_after_c_plan():
+    """目标降到 8% 后，红线 15% 的含义变了（更严重），这条钉住新口径。
+
+    年化成本 15% 时：打平需 15% 毛收益 = 目标的 1.9 倍；
+    要做到 8% 净收益需 23% 毛收益 = 目标的 2.9 倍。
+    """
+    assert C.KPI_ANNUAL_RETURN == 0.08
+    assert C.ACCOUNT_HALT_ANNUAL_COST_RED / C.KPI_ANNUAL_RETURN > 1.8

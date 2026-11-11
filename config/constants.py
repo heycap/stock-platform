@@ -84,10 +84,23 @@ CAPITAL_USABLE_LINE = 40_000                 # 4 万：8 只、单笔 5,000、�
 
 # --- 账户级熔断（对应 02 §2.8）---
 # 判的是"当前资金规模下策略失效"，与"放弃线"（判策略本身失效）不同。
-# 年化成本 = 单次往返成本 × 20.8 次/年；红线 15% 等于目标年化，此时毛收益需翻倍才保本。
+# 年化成本 = 单次往返成本 × 20.8 次/年。
+# 红线 15% 而目标净收益 8%：光打平就要 15% 毛收益（目标的 1.9 倍），
+# 要做到 8% 净收益需 23% 毛收益（目标的 2.9 倍）——那是赌博，不是策略。
 ACCOUNT_HALT_ANNUAL_COST_YELLOW = 0.10       # 告警，只记录
 ACCOUNT_HALT_ANNUAL_COST_ORANGE = 0.12       # 停止开新仓，只允许平仓
 ACCOUNT_HALT_ANNUAL_COST_RED = 0.15          # 全部清仓，策略暂停
+
+# --- 与「组合回撤三段式」的口径仲裁（02 §2.8.1，T17 决议 2026-11-12）---
+# 系统里有两套机制会输出「停止开新仓」：账户熔断（按初始资金）与组合回撤（按峰值）。
+# 三条口径已定，实现时不许自行发挥。
+ACCOUNT_HALT_BASIS = "initial_capital"       # 熔断基准：本金安全优先，不按峰值
+HALT_POLICY = "strict"                       # 两者并存时取严：任一触发即执行
+HALT_MERGE_WITH_DRAWDOWN = False             # 成本红线与回撤 -15% 不合并（钱不够 vs 策略判错）
+
+# 起点即处于 YELLOW 时不做每日推送，只在周报记录（02 §2.8.2）。
+# 理由：2 万 / 7 只的年化成本 10.4% 天然过黄灯线，天天报会淹掉真正的告警。
+HALT_YELLOW_BASELINE_SUPPRESS = True
 
 # --- 资金变动后的再平衡（对应 02 §2.9）---
 # 资金变动超过此比例，必须重算持仓数与单笔金额，不许在旧仓位上打补丁。
@@ -438,9 +451,47 @@ def account_halt_level(capital: float, n_positions: int) -> str:
     return "NORMAL"
 
 
+def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
+    """「是否停止开新仓」的唯一入口（02 §2.8.1）。
+
+    两个输入各自是独立机制的判定结果：
+      account_level  : NORMAL / YELLOW / ORANGE / RED  （账户成本熔断，按初始资金）
+      drawdown_level : OK / REDUCE / HALT / PAUSE      （组合回撤三段式，按峰值）
+
+    返回 {"halt": bool, "reasons": [...], "severity": int}
+    reasons 必须同时记录**两个**机制的状态，而不只记触发的那个——
+    复盘时要能看出「另一个当时为什么没触发」。
+    """
+    order_acc = {"NORMAL": 0, "YELLOW": 1, "ORANGE": 2, "RED": 3}
+    order_dd = {"OK": 0, "REDUCE": 1, "HALT": 2, "PAUSE": 3}
+    if account_level not in order_acc:
+        raise ValueError(f"未知的账户熔断级别：{account_level}")
+    if drawdown_level not in order_dd:
+        raise ValueError(f"未知的回撤级别：{drawdown_level}")
+
+    # 取严：任一机制要求「停开新仓」即停。ORANGE 及以上 / HALT 及以上 都要求停。
+    acc_halts = order_acc[account_level] >= order_acc["ORANGE"]
+    dd_halts = order_dd[drawdown_level] >= order_dd["HALT"]
+
+    if HALT_POLICY != "strict":
+        raise NotImplementedError("当前只实现 strict 策略，其余策略未经论证，不许启用")
+
+    reasons = []
+    if acc_halts:
+        reasons.append(f"账户熔断={account_level}")
+    if dd_halts:
+        reasons.append(f"组合回撤={drawdown_level}")
+    return {
+        "halt": acc_halts or dd_halts,
+        "reasons": reasons,                    # 只列触发的
+        "severity": max(order_acc[account_level], order_dd[drawdown_level]),
+        "both": {"account": account_level, "drawdown": drawdown_level},   # 两个都记
+    }
+
+
 # ============================================================
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.6"
+CONSTANTS_VERSION = "1.7"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"
