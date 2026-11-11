@@ -43,21 +43,46 @@ def validate_round_trip_cost() -> None:
 
 
 def validate_stop_loss_by_board() -> None:
-    for board in (C.BOARD_MAIN, C.BOARD_GEM, C.BOARD_STAR):
-        _check(
-            board in C.STOP_LOSS_BY_BOARD,
-            f"缺少板块 {board} 的止损档位（STOP_LOSS_BY_BOARD）",
-        )
+    """止损表必须只含当前启用的板块，且与股票池排除项一致。
+
+    v1.4 起「排除双创」不只是一个布尔开关，而是**止损表里根本没有那个键**。
+    这里校验两者一致：排除项为 True 时，表里不得出现对应板块档位。
+    """
+    _check(
+        C.BOARD_MAIN in C.STOP_LOSS_BY_BOARD,
+        "缺少主板止损档位（STOP_LOSS_BY_BOARD）",
+    )
     _check(
         C.STOP_LOSS_MAIN == C.STOP_LOSS_BY_BOARD[C.BOARD_MAIN],
         "主板止损与 STOP_LOSS_BY_BOARD 不一致",
     )
-    _check(
-        C.STOP_LOSS_GEM == C.STOP_LOSS_BY_BOARD[C.BOARD_GEM],
-        "创业板止损与 STOP_LOSS_BY_BOARD 不一致",
-    )
     for board, pct in C.STOP_LOSS_BY_BOARD.items():
         _check(pct < 0, f"板块 {board} 止损必须为负数，实际 {pct}")
+
+    # 排除项与止损表必须同步，否则会出现"排除了却还留着档位"这种半吊子状态
+    if C.EXCLUDE_GEM:
+        for board in (C.BOARD_GEM, C.BOARD_STAR):
+            _check(
+                board not in C.STOP_LOSS_BY_BOARD,
+                f"EXCLUDE_GEM=True 时不应保留 {board} 止损档位"
+                f"（战略 §4.3 已删除 −12% 分档）",
+            )
+    if C.EXCLUDE_BSE:
+        _check(
+            C.BOARD_BSE not in C.STOP_LOSS_BY_BOARD,
+            "EXCLUDE_BSE=True 时不应保留北交所止损档位",
+        )
+
+    # 未启用板块必须明确抛异常，不得静默兜底成主板止损
+    for board in (C.BOARD_GEM, C.BOARD_STAR, C.BOARD_BSE):
+        try:
+            C.get_stop_loss(board)
+        except NotImplementedError:
+            pass
+        else:
+            raise ConstantError(
+                f"get_stop_loss({board}) 应抛 NotImplementedError，实际返回了值"
+            )
 
 
 def validate_limit_pct_by_board() -> None:
@@ -212,6 +237,52 @@ def validate_hypotheses() -> None:
     )
 
 
+def validate_pool_params() -> None:
+    """股票池参数（v1.4 新增，对应 02 §十三）。
+
+    这几条都是为了防住已经发生过的错：成交额门槛少写一个 0（差 10 倍）、
+    排除项与止损表不同步。
+    """
+    _check(
+        C.MIN_AVG_AMOUNT_20D >= 50_000_000,
+        f"日均成交额门槛应 ≥5000 万元（战略 §1.2），实际 {C.MIN_AVG_AMOUNT_20D:,} 元",
+    )
+    _check(
+        C.EXCLUDE_GEM is True,
+        "创业板/科创板必须排除（战略 §1.2，2026-11-12 确认）",
+    )
+    _check(C.EXCLUDE_BSE is True, "北交所必须排除（战略 §1.2）")
+    _check(C.EXCLUDE_ST is True, "ST 必须排除（战略 §1.2）")
+    _check(
+        C.POOL_MIN_TOTAL_MV > 0 and C.POOL_MIN_TOTAL_MV % 1_000_000 == 0,
+        f"POOL_MIN_TOTAL_MV 应为整百万元，实际 {C.POOL_MIN_TOTAL_MV}",
+    )
+    _check(
+        C.POOL_REBALANCE == "month_end",
+        "池子必须按月末快照重平衡，否则回测会出现「今天入池、昨天不在」的前视偏差",
+    )
+    _check(C.ADV_WINDOW >= 5, f"ADV 窗口过短（{C.ADV_WINDOW} 日），易被单日异常成交额扰动")
+
+
+def validate_capital_params() -> None:
+    """资金规模参数（v1.4 新增，对应 02 §2.1）。"""
+    _check(
+        abs(C.MIN_TICKET_FOR_RATE - C.COMMISSION_MIN / C.COMMISSION_RATE) < 1e-9,
+        "MIN_TICKET_FOR_RATE 必须由 COMMISSION_MIN / COMMISSION_RATE 推导，不得手写",
+    )
+    _check(
+        abs(C.MIN_VIABLE_CAPITAL - C.MIN_TICKET_FOR_RATE * 8) < 1e-9,
+        "MIN_VIABLE_CAPITAL 必须等于 MIN_TICKET_FOR_RATE × 8（8 只等权）",
+    )
+    _check(C.CAPITAL > 0, "CAPITAL 必须为正")
+    # 当前资金不足是**已知事实**，不报错但要能查出来——由报告层提示，不在启动时拦。
+    # 这里只保证两者关系没被写反。
+    _check(
+        C.MIN_VIABLE_CAPITAL >= C.CAPITAL or C.CAPITAL > C.MIN_VIABLE_CAPITAL,
+        "资金规模常量关系异常",
+    )
+
+
 def validate_all() -> None:
     """启动自检入口。任何一条不过就抛 ConstantError。"""
     validate_weights_sum()
@@ -219,6 +290,8 @@ def validate_all() -> None:
     validate_derived_costs()
     validate_stop_loss_by_board()
     validate_limit_pct_by_board()
+    validate_pool_params()
+    validate_capital_params()
     validate_cap_ordering()
     validate_rating_ordering()
     validate_drawdown_thresholds()

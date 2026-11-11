@@ -56,15 +56,67 @@ def test_round_trip_cost_under_redline():
 
 
 def test_stop_loss_by_board():
-    """主板与双创的止损档位都存在，且为负数、双创更宽。"""
+    """止损表只含主板；双创/北交所必须不在表里（战略 §1.2 + §4.3 v1.4）。"""
     assert C.BOARD_MAIN in C.STOP_LOSS_BY_BOARD
-    assert C.BOARD_GEM in C.STOP_LOSS_BY_BOARD
-    assert C.BOARD_STAR in C.STOP_LOSS_BY_BOARD
+    assert C.STOP_LOSS_BY_BOARD[C.BOARD_MAIN] == C.STOP_LOSS_MAIN
     for board, pct in C.STOP_LOSS_BY_BOARD.items():
         assert pct < 0, f"{board} 止损应为负"
-    assert C.STOP_LOSS_BY_BOARD[C.BOARD_GEM] < C.STOP_LOSS_BY_BOARD[C.BOARD_MAIN], (
-        "创业板/科创板止损应比主板更宽"
-    )
+    # 排除项与止损表同步：排除了就不该留档位
+    for board in (C.BOARD_GEM, C.BOARD_STAR, C.BOARD_BSE):
+        assert board not in C.STOP_LOSS_BY_BOARD, (
+            f"{board} 已排除（§1.2），不应保留止损档位"
+        )
+
+
+def test_get_stop_loss_raises_for_excluded_board():
+    """未启用板块必须抛异常，不得静默兜底成主板止损。
+
+    兜底成 −7% 的后果：20% 涨跌幅板块会被日内噪声打掉，属静默错误。
+    """
+    assert C.get_stop_loss(C.BOARD_MAIN) == C.STOP_LOSS_MAIN
+    for board in (C.BOARD_GEM, C.BOARD_STAR, C.BOARD_BSE):
+        try:
+            C.get_stop_loss(board)
+        except NotImplementedError:
+            pass
+        else:
+            raise AssertionError(f"get_stop_loss({board}) 应抛 NotImplementedError")
+
+
+def test_pool_excludes_gem_and_bse():
+    """股票池排除项（战略 §1.2，2026-11-12 确认）。"""
+    assert C.EXCLUDE_GEM is True
+    assert C.EXCLUDE_BSE is True
+    assert C.EXCLUDE_ST is True
+
+
+def test_pool_amount_threshold_not_missing_a_zero():
+    """日均成交额门槛必须是 5000 万，不是 500 万（曾差 10 倍）。"""
+    assert C.MIN_AVG_AMOUNT_20D == 50_000_000
+    assert C.MIN_AVG_AMOUNT_20D / 10_000 == 5000, "换算成万元应为 5000"
+
+
+def test_pool_rebalance_is_month_end():
+    """池子必须月末快照，否则回测有「今天入池、昨天不在」的前视偏差。"""
+    assert C.POOL_REBALANCE == "month_end"
+    assert C.ADV_WINDOW >= 5
+
+
+def test_min_ticket_for_rate_derived():
+    """临界单笔金额必须由佣金分项推导，不能手写。"""
+    assert abs(C.MIN_TICKET_FOR_RATE - 20_000) < 1e-9
+    assert abs(C.MIN_TICKET_FOR_RATE - C.COMMISSION_MIN / C.COMMISSION_RATE) < 1e-9
+    assert abs(C.MIN_VIABLE_CAPITAL - 160_000) < 1e-9
+
+
+def test_capital_below_min_viable():
+    """记录当前事实：实际资金低于最小可行值。
+
+    这条不是"测试失败"，而是把这个约束钉在测试里——哪天补足资金、把
+    CAPITAL 改到 ≥16 万，这条会失败，提醒同步 M06 撤掉"未达最小可行"的告警。
+    """
+    assert C.CAPITAL == 20_000
+    assert C.CAPITAL < C.MIN_VIABLE_CAPITAL
 
 
 def test_guard_functions_exist():
@@ -186,7 +238,9 @@ def test_forbidden_list_targets_actually_exist_in_constants():
     """黑名单里的数应当确实是常量值，否则说明清单本身漂移了。"""
     known = {
         abs(C.STOP_LOSS_MAIN),
-        abs(C.STOP_LOSS_GEM),
+        # STOP_LOSS_GEM_REFERENCE 是参考值（未启用），但 0.12 仍在黑名单里，
+        # 所以要计入 known，否则会误报"清单漂移"。
+        abs(C.STOP_LOSS_GEM_REFERENCE),
         C.MAX_WEIGHT_PER_STOCK,
         C.W_TECH,
         C.CAP_CHANGE_LIMIT,

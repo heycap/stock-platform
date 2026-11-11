@@ -50,6 +50,17 @@ ANNUAL_COST_WITH_STOP = ROUND_TRIP_COST * (
     TRADING_DAYS_PER_YEAR / EFFECTIVE_HOLD_WITH_STOP
 )                                                                          # ≈ 0.051
 
+# --- 资金规模 → 实际成本的耦合（对应 02 §2.1，v1.4 新增）---
+# 佣金"最低 5 元"在单笔金额不足时会使实际费率高于万 2.5。
+# 临界单笔金额 = COMMISSION_MIN / COMMISSION_RATE，低于它 ROUND_TRIP_COST 就失效。
+MIN_TICKET_FOR_RATE = COMMISSION_MIN / COMMISSION_RATE      # = 20_000 元
+
+# 实际可投入资金（老板 2026-11-12 定）。
+CAPITAL = 20_000
+
+# 使佣金下限不主导 8 只等权成本所需的最小本金 = MIN_TICKET_FOR_RATE × 8
+MIN_VIABLE_CAPITAL = MIN_TICKET_FOR_RATE * 8                # = 160_000 元
+
 
 # ============================================================
 # 二、持仓与换手（对应 02 §三）
@@ -115,8 +126,11 @@ ABSTAIN_CAP_REDUCED = 0.30          # 触发降仓时的 cap 上限
 # 五、止盈止损与涨跌幅档位（对应 02 §五）
 # ============================================================
 
-STOP_LOSS_MAIN = -0.07              # 主板
-STOP_LOSS_GEM = -0.12               # 创业板 / 科创板（20% 涨跌幅）
+STOP_LOSS_MAIN = -0.07              # 主板（当前策略唯一启用的档位）
+
+# 参考值，**当前策略不启用**：创业板/科创板已进负面清单（战略 §1.2，2026-11-12 确认），
+# 战略 §4.3 的 −12% 分档已删除。此值仅为将来放开时免于重算，不得用于成交判定。
+STOP_LOSS_GEM_REFERENCE = -0.12     # 创业板 / 科创板（20% 涨跌幅）
 
 TAKE_PROFIT_1 = 0.08                # 减 1/3
 TAKE_PROFIT_2 = 0.15                # 再减 1/3
@@ -131,11 +145,27 @@ BOARD_STAR = "STAR"
 BOARD_BSE = "BSE"
 BOARD_ST = "ST"
 
+# 生效的止损表：只含当前策略实际启用的板块。
+# 「排除双创」在这里表现为"表里根本没有那个键"，而不是一个布尔开关——
+# 结构上不存在，就没有被误用的可能（比 EXCLUDE_GEM 更硬）。
 STOP_LOSS_BY_BOARD = {
     BOARD_MAIN: STOP_LOSS_MAIN,
-    BOARD_GEM: STOP_LOSS_GEM,
-    BOARD_STAR: STOP_LOSS_GEM,
 }
+
+
+def get_stop_loss(board: str) -> float:
+    """按板块取止损线。未启用的板块明确抛异常，不返回默认值。
+
+    为什么要抛异常而不是兜底：若返回主板 −7%，20% 涨跌幅板块会被日内噪声打掉，
+    属于静默错误；若不返回，撮合引擎会 KeyError，问题立即暴露。
+    """
+    if board not in STOP_LOSS_BY_BOARD:
+        raise NotImplementedError(
+            f"板块 {board} 未启用止损档位。当前策略仅交易主板"
+            f"（创业板/科创板/北交所已排除，见战略 §1.2）。"
+            f"若确需放开，必须先恢复 STOP_LOSS_BY_BOARD 分档并重跑板块分层回测。"
+        )
+    return STOP_LOSS_BY_BOARD[board]
 
 # 涨跌幅档位：必须参数化，不得用单一 10% 档（战略 §4.5）
 LIMIT_PCT_MAIN = 0.10
@@ -268,11 +298,18 @@ RISK_PER_TRADE = 0.025          # 单笔风险 2.5%（用于 R 倍数换算）
 # ============================================================
 
 MIN_LIST_DAYS = 180
-MIN_AVG_AMOUNT_20D = 5_000_000
+MIN_AVG_AMOUNT_20D = 50_000_000     # 5000 万元（战略 §1.2）。曾误写为 500 万，差 10 倍
 EXCLUDE_ST = True
 EXCLUDE_BSE = True
-EXCLUDE_GEM = False             # 不排除，但止损用 −12%，需单独回测验证
+EXCLUDE_GEM = True                  # 创业板/科创板已排除（战略 §1.2，2026-11-12 确认）
 EXCLUDE_SUSPENDED = True
+
+# --- 池子构造方式（对应 02 §十三.3，v1.4 新增）---
+# 池子不是一张表，而是一个查询函数：数据层拉全量主板，查询时按规则过滤。
+ADV_WINDOW = 20                     # 日均成交额均值窗口（交易日）
+POOL_MIN_TOTAL_MV = 3_000_000_000   # 总市值下限 30 亿元（**暂定**，待 T15 用实测分布定稿）
+POOL_REBALANCE = "month_end"        # 池子按月末快照重平衡，期内固定
+POOL_SNAPSHOT_TABLE = "pool_snapshot"
 
 
 # ============================================================
@@ -292,5 +329,5 @@ MV_DB_UNIT = 10_000             # total_mv / circ_mv 单位是万元
 # 十四、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.2"
+CONSTANTS_VERSION = "1.4"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"
