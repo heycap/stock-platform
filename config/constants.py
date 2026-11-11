@@ -76,6 +76,25 @@ PILOT_WEIGHT_DEV_MAX = 0.10         # B2 成交后权重偏离（10 个百分点
 PILOT_COST_MAX = 0.0035             # B3 实际往返成本率上限
 PILOT_EXPECTANCY_MIN = 0.0          # B4 扣费后期望值下限（只要求不亏）
 
+# --- 三档资金门槛（对应 02 §2.7）---
+# 16 万不是"必需"，只是"成本完全等于设计基准"的完美条件。
+CAPITAL_IDEAL_LINE = MIN_VIABLE_CAPITAL      # 16 万：8 只、单笔 2 万、成本 0.202%
+CAPITAL_USABLE_LINE = 40_000                 # 4 万：8 只、单笔 5,000、成本 0.352%
+# 2.35 万 = 7 只（单票 14.3%）、成本 0.45%，已是边缘，不单独设常量以免被当成目标
+
+# --- 账户级熔断（对应 02 §2.8）---
+# 判的是"当前资金规模下策略失效"，与"放弃线"（判策略本身失效）不同。
+# 年化成本 = 单次往返成本 × 20.8 次/年；红线 15% 等于目标年化，此时毛收益需翻倍才保本。
+ACCOUNT_HALT_ANNUAL_COST_YELLOW = 0.10       # 告警，只记录
+ACCOUNT_HALT_ANNUAL_COST_ORANGE = 0.12       # 停止开新仓，只允许平仓
+ACCOUNT_HALT_ANNUAL_COST_RED = 0.15          # 全部清仓，策略暂停
+
+# --- 资金变动后的再平衡（对应 02 §2.9）---
+# 资金变动超过此比例，必须重算持仓数与单笔金额，不许在旧仓位上打补丁。
+CAPITAL_REBALANCE_THRESHOLD = 0.20
+# 回撤超过此比例时禁止补仓（与 -7% 止损逻辑冲突：一边说"跌了该卖"，一边说"跌了该买更多"）
+NO_ADD_ON_DRAWDOWN_PCT = 0.10
+
 
 # ============================================================
 # 二、持仓与换手（对应 02 §三）
@@ -351,8 +370,68 @@ MV_DB_UNIT = 10_000             # total_mv / circ_mv 单位是万元
 
 
 # ============================================================
-# 十四、模块版本
+# 十四、推导函数（不许在业务代码里重算这些）
 # ============================================================
 
-CONSTANTS_VERSION = "1.4"
+def round_trip_cost(per_position_amount: float) -> float:
+    """给定单笔金额的真实往返成本。
+
+    为什么必须有这个函数：ROUND_TRIP_COST 是常数 0.202%，但它隐含
+    "单笔 ≥ MIN_TICKET_FOR_RATE" 的前提。小资金（辅账本）下该前提不成立，
+    用常数会把成本低估一半以上，进而高估收益。
+
+    回测（100 万，单笔 12.5 万）用常数没问题；辅账本必须用本函数。
+    """
+    if per_position_amount <= 0:
+        raise ValueError(f"单笔金额必须为正，实际 {per_position_amount}")
+    comm = max(per_position_amount * COMMISSION_RATE, COMMISSION_MIN)
+    one_way = comm / per_position_amount
+    return one_way * 2 + STAMP_TAX_RATE + TRANSFER_FEE_RATE * 2 + SLIPPAGE_RATE * 2
+
+
+def annual_cost(per_position_amount: float) -> float:
+    """年化成本。用于账户熔断判定（02 §2.8）。"""
+    return round_trip_cost(per_position_amount) * (TRADING_DAYS_PER_YEAR / TARGET_HOLD_DAYS)
+
+
+def min_capital_for_cost(target_cost: float, n_positions: int) -> float:
+    """给定成本上限与持仓数，算出所需最小资金（02 §2.7）。
+
+    用二分法，因为 round_trip_cost 里的 max() 使其分段、不可解析求解。
+    注意：n_positions 由"单票 ≤ MAX_WEIGHT_PER_STOCK"决定，至少 7 只。
+    """
+    if not (0 < target_cost < 1):
+        raise ValueError(f"目标成本应为 (0,1) 的比例，实际 {target_cost}")
+    lo, hi = 100.0, 10_000_000.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if round_trip_cost(mid) > target_cost:
+            lo = mid
+        else:
+            hi = mid
+    return hi * n_positions
+
+
+def account_halt_level(capital: float, n_positions: int) -> str:
+    """账户熔断级别：NORMAL / YELLOW / ORANGE / RED（02 §2.8）。
+
+    注意这是**账户级**判定，与单票 −7% 止损、与放弃线（策略失效）都不是一回事。
+    """
+    if n_positions <= 0:
+        raise ValueError("持仓数必须为正")
+    ann = annual_cost(capital / n_positions)
+    if ann >= ACCOUNT_HALT_ANNUAL_COST_RED:
+        return "RED"
+    if ann >= ACCOUNT_HALT_ANNUAL_COST_ORANGE:
+        return "ORANGE"
+    if ann >= ACCOUNT_HALT_ANNUAL_COST_YELLOW:
+        return "YELLOW"
+    return "NORMAL"
+
+
+# ============================================================
+# 十五、模块版本
+# ============================================================
+
+CONSTANTS_VERSION = "1.6"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"

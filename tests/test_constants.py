@@ -303,3 +303,67 @@ def test_two_worst_case_costs_bracket_pilot_cost_max():
     cost_8 = cost(C.PILOT_CAPITAL / 8)
     assert cost_3 < C.PILOT_COST_MAX, f"3 只成本 {cost_3:.4f} 应低于门槛"
     assert cost_8 > C.PILOT_COST_MAX, f"8 只成本 {cost_8:.4f} 应高于门槛"
+
+
+# ---------------- v1.6：资金是时变量（02 §2.6–2.9） ----------------
+
+def test_round_trip_cost_equals_constant_at_min_ticket():
+    """单笔恰好 = MIN_TICKET_FOR_RATE 时，动态成本应等于常数 ROUND_TRIP_COST。
+
+    这条钉住两者的衔接：回测用常数、辅账本用动态函数，在临界点上必须连续，
+    否则会出现"同一笔交易，两处算出不同成本"。
+    """
+    assert abs(C.round_trip_cost(C.MIN_TICKET_FOR_RATE) - C.ROUND_TRIP_COST) < 1e-12
+
+
+def test_round_trip_cost_piecewise():
+    """成本随单笔增大而单调不增，且分两段。
+
+    < MIN_TICKET_FOR_RATE（2 万）：佣金取下限 5 元，单笔越小费率越高 → 严格递减
+    ≥ MIN_TICKET_FOR_RATE：佣金按万 2.5 计 → **恒定 0.202%，不再下降**
+
+    这个分界很重要：说明"再加大资金也不会更省"，16 万是这条平坦段的起点。
+    """
+    below = [C.round_trip_cost(x) for x in (1000, 2000, 5000, 10000, 19000)]
+    for a, b in zip(below, below[1:]):
+        assert a > b, f"2 万以下成本应严格递减：{a} !> {b}"
+
+    above = [C.round_trip_cost(x) for x in (C.MIN_TICKET_FOR_RATE, 50000, 200000)]
+    for v in above:
+        assert abs(v - C.ROUND_TRIP_COST) < 1e-12, (
+            f"单笔 ≥2 万时成本应恒为 {C.ROUND_TRIP_COST}，实际 {v}"
+        )
+
+
+def test_min_capital_matches_documented_table():
+    """02 §2.7 的表格数字必须能由函数复现，不许文档写一套、代码算另一套。"""
+    assert abs(C.min_capital_for_cost(0.0035, 8) - 40_404) < 20
+    assert abs(C.min_capital_for_cost(0.0035, 7) - 35_354) < 20
+    assert abs(C.min_capital_for_cost(0.0045, 7) - 23_490) < 20
+
+
+def test_pilot_capital_is_already_yellow():
+    """2 万 / 8 只 = 年化成本约 11.5%，起点就在黄灯区。
+
+    这条不是"测试失败"，是把一个事实钉死：2 万尚未亏损就已经进入告警带。
+    若将来 CAPITAL 提高到可用线（4 万），本测试应同步更新为断言 NORMAL。
+    """
+    assert C.account_halt_level(C.PILOT_CAPITAL, 8) == "YELLOW"
+    # 而未达"可用线"正是原因
+    assert C.PILOT_CAPITAL < C.CAPITAL_USABLE_LINE
+
+
+def test_account_halt_levels_ordering():
+    """熔断级别必须随资金下降单调恶化。"""
+    seq = [C.account_halt_level(c, 8) for c in (160000, 40000, 20000, 15000, 10000)]
+    order = {"NORMAL": 0, "YELLOW": 1, "ORANGE": 2, "RED": 3}
+    ranks = [order[s] for s in seq]
+    assert ranks == sorted(ranks), f"熔断级别应单调恶化，实际 {seq}"
+    assert seq[-1] == "RED", "1 万元 / 8 只 应已到红线"
+
+
+def test_ideal_line_equals_min_viable():
+    """理想线就是 MIN_VIABLE_CAPITAL（16 万），两者定义上必须一致。"""
+    assert C.CAPITAL_IDEAL_LINE == C.MIN_VIABLE_CAPITAL
+    # 且 16 万时确实回到常数成本
+    assert abs(C.round_trip_cost(C.CAPITAL_IDEAL_LINE / 8) - C.ROUND_TRIP_COST) < 1e-12
