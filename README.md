@@ -99,6 +99,8 @@ stock-platform/
 ├── ── 入口文档 ─────────────────────────────────
 ├── README.md                        ← 你在读的这份
 ├── SOP.md                           ★★ 开发唯一入口（先读这份）
+├── .env.example                     凭证模板（复制成 .env 后填 token，.env 已 gitignore）
+├── scripts/check_tushare.py         T11 数据源验证（填 token 后一条命令跑完）
 │
 └── ── 合同文档（docs/）──────────────────────────
     ├── 00-总体架构.md                全局分层、数据流、技术选型
@@ -120,6 +122,7 @@ stock-platform/
     ├── CHANGELOG-v1.10.md            ★★ 文档第十轮修订（T17 熔断口径 + 战略对齐 7 只）
     ├── CHANGELOG-code-v0.1.0.md      代码侧变更（M00 完成记录）
     ├── CHANGELOG-code-v0.1.1.md      代码侧变更（常量表与文档对齐，M01 前置）
+    ├── CHANGELOG-code-v0.1.6.md      ★ 代码侧变更（T11 验证脚本 + .env 配置 + 依赖锁定）
     ├── modules/
     │   ├── M00-工程骨架与配置.md
     │   ├── M01-数据接入层.md
@@ -145,7 +148,7 @@ stock-platform/
 cd stock-platform
 python -m pip install -r requirements.txt   # M00 阶段只需 pytest
 python main.py --help                       # 三个子命令
-python -m pytest -q                         # 76 项，应全绿
+python -m pytest -q                         # 93 项，应全绿
 ```
 
 `daily` / `backtest` / `report` 目前只做 preflight 常量自检后抛 `NotImplementedError`——**这是刻意的**，M01 之前不该有任何"看起来能跑"的假输出。
@@ -176,7 +179,7 @@ python -m pytest -q                         # 76 项，应全绿
 | --- | --- |
 | 战略方针 | v1.8，九轮修订，口径已自洽（见文末修订记录） |
 | 工程文档 | 本包，v1.10（见 `docs/CHANGELOG-v1.10.md`） |
-| 代码 | **M00 完成 + 常量对齐**（v0.1.5，76 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
+| 代码 | **M00 完成 + 常量对齐**（v0.1.6，93 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
 | 待决策 | 15 项，见 `docs/TODO.md`（T03 已定；T15 市值门槛为 M01 唯一未定参数） |
 | 数据源 | Tushare 2000 积分档（≈¥17/月），密钥未配置 |
 | 实盘 | 禁止。须先通过 P3（模拟盘 200 笔） |

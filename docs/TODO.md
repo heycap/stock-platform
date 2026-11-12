@@ -454,6 +454,29 @@ A 股 T+1 是**股票** T+1，**资金** T+0 可用（当日卖出所得可当�
 
 **验证时机**：配置 token 后的第一件事，早于任何历史拉取。
 
+#### 怎么跑（脚本已写好，2026-11-13）
+
+```bash
+# 1) 填 token（只需一次）
+cp .env.example .env          # 然后把 TUSHARE_TOKEN= 后面填上你的密钥
+#    密钥：https://tushare.pro/ → 个人中心 → 接口 TOKEN
+
+# 2) 验证
+python scripts/check_tushare.py --write
+#    --write 会把结论写进 docs/T11-验证结果.md，留档可追溯
+```
+
+脚本做四件事：**积分档位**（先看，后面的失败才好判断是没权限还是真没数据）→ 退市股可得性 → namechange 权限 → 单次返回截断。每项给出 PASS / WARN / FAIL 和处置建议，失败不吞异常、不猜。
+
+**当前状态**：`tushare 1.4.29` 已装、连通性已验证（用假 token 能拿到服务端"token 不对"的正常回包，说明网络与包体都没问题），**只差真 token**。
+
+#### 实测踩到的依赖坑（已修，写进 requirements）
+
+| 坑 | 表现 | 处理 |
+| --- | --- | --- |
+| tushare 依赖声明不全 | 装完 import 报 `No module named 'six'` | requirements 显式补 `six` |
+| 默认装到 pandas 3.1.1 | tushare 1.4.29 是 2024 年代码，大量用 pandas 1.x/2.x 写法，pandas 3 强制 Copy-on-Write 并移除旧 API | **锁 `pandas>=2.2,<3`**，实测 2.3.3 可用 |
+
 **若 1 无权限**：把 `config.constants.ST_SOURCE` 改为 `"limit_price"`，同步修改 `test_st_source_declared` 的断言，并在报告中标注"ST 判定为推断值"。
 
 ---
@@ -682,3 +705,23 @@ T03 采用「C 规则筛选」，其中「市值 >X」的 X 未定。当前暂�
 </details>
 
 ---
+
+---
+
+### T18 · 依赖版本冻结（M12 前）🟡 中
+
+**背景**：`requirements.txt` 现在只给了区间（`pandas>=2.2,<3`），够用但不等于可复现。M12 的「环境依赖锁定」要产出精确版本（`pip freeze` 只留直接依赖的固定版本）。
+
+**为什么要提前记**：pandas 大版本会改变 `qcut` 分组边界与 `groupby` 排序稳定性，而这两处直接影响**因子 IC 和校准曲线的数值**。版本一变，同一份代码跑出不同结论，且**不会有任何报错**。
+
+**当前实测可用组合**（2026-11-13）：
+
+| 包 | 版本 |
+| --- | --- |
+| Python | 3.13.12 |
+| pandas | 2.3.3 |
+| numpy | 2.5.4 |
+| tushare | 1.4.29 |
+| six | 1.17.0 |
+
+**验收**：M12 产出 `requirements.lock.txt`，并在 CI/新机器上用 `pip install -r requirements.lock.txt` 跑通测试。

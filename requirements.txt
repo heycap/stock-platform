@@ -1,10 +1,25 @@
-# M00 阶段只需 pytest；数据相关依赖由 M01 引入，精确版本由 M12 冻结。
+# 依赖：M00 只用 pytest；M01 起需要数据栈。
 # 安装：python -m pip install -r requirements.txt
+# 国内用阿里云镜像：-i https://mirrors.aliyun.com/pypi/simple/
+
 pytest>=8.0
 
-# ---- 以下由后续模块引入（先注释，避免 M00 装一堆用不上的包）----
-# pandas>=2.1
-# numpy>=1.26
-# tushare>=1.4
-# statsmodels>=0.14
-# jinja2>=3.1
+# ---- 数据栈（2026-11-13 实测版本，M01 起启用）----
+# 为什么锁 pandas < 3：
+#   本机默认装到了 pandas 3.1.1，而 tushare 1.4.29 是 2024 年的代码，大量使用
+#   pandas 1.x/2.x 的写法（df.append、inplace、Copy-on-Write 之前的行为）。
+#   pandas 3.0 强制 Copy-on-Write 并移除了一批旧 API，随时可能在某个接口上炸——
+#   而且炸出来的样子是"某天某个字段变 NaN"，极难定位。
+#   降级实测：pandas 2.3.3 + numpy 2.5.4 + tushare 1.4.29 可正常 import，qcut 行为正确。
+#   最终版本由 M12「环境依赖锁定」冻结。
+pandas>=2.2,<3
+numpy>=1.26
+
+# tushare 的依赖声明不全：装完 1.4.29 后 import 会报 "No module named 'six'"，
+# 必须显式补 six，否则全新环境 clone 下来直接跑不通。
+tushare>=1.4.24
+six>=1.16
+
+# ---- 后续模块引入（先注释，避免现在就装一堆用不上的）----
+# statsmodels>=0.14    # M08 Brinson / SMB-MOM 回归
+# jinja2>=3.1          # M10 HTML 报告
