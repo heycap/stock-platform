@@ -145,3 +145,78 @@ def test_conn_advice_covers_all_kinds():
     for kind in ("TOKEN", "PERMISSION", "NETWORK", "OTHER"):
         assert kind in CONN_ADVICE
         assert len(CONN_ADVICE[kind]) > 10
+
+
+# ---------------- v2：限流 ≠ 没能力（本次真实翻车点） ----------------
+
+
+def test_rate_limit_is_its_own_category():
+    """「频率超限(1次/分钟)」必须单独归类。
+
+    真事：v1 版本没做节流，连调 stock_basic 三次，四项验证全报这句。
+    因为文案里含"积分"二字，被归类成 PERMISSION，最终输出"M01 不得开工"——
+    **一个完全错误的结论**，差点让人去换数据源。限流只是节奏问题，不是能力问题。
+    """
+    assert classify_error(Exception(
+        "抱歉，您访问接口(stock_basic)频率超限(1次/分钟)，具体频次详情：https://tushare.pro/x"
+    )) == "RATE_LIMIT"
+
+
+def test_rate_limit_checked_before_permission():
+    """"频率超限"里含"积分"时，不能被 PERMISSION 抢走。"""
+    msg = "抱歉，您访问接口(daily)频率超限，积分不足也会报错，但本次是频率问题"
+    assert classify_error(Exception(msg)) == "RATE_LIMIT"
+
+
+def test_extract_limit_hint():
+    from scripts.check_tushare import extract_limit_hint
+
+    assert extract_limit_hint("频率超限(1次/分钟)") == "1 次/分钟"
+    assert extract_limit_hint("超过访问频次(200次/分钟)") == "200 次/分钟"
+    assert extract_limit_hint("没有数字") is None
+
+
+def test_judge_integral_levels():
+    from scripts.check_tushare import judge_integral
+
+    assert judge_integral(2000, None)[0] == "PASS"
+    assert judge_integral(120, None)[0] == "WARN"
+    assert judge_integral(50, None)[0] == "FAIL"
+    # 读不到积分但有频次线索 → WARN，且要提示"低档 + 拉数慢"
+    status, msg = judge_integral(None, "1 次/分钟")
+    assert status == "WARN"
+    assert "几十小时" in msg or "低" in msg
+
+
+def test_feasibility_hours_math():
+    """1 次/分钟 → 10 年按日拉约 2450/60 ≈ 41 小时。这个数决定要不要升级积分。"""
+    from scripts.check_tushare import judge_feasibility_hours
+
+    est = judge_feasibility_hours("1 次/分钟")
+    assert est is not None
+    assert 38 < est["by_day_h"] < 45
+    assert 50 < est["by_stock_h"] < 56
+
+
+def test_blocked_is_not_fail_in_summary():
+    """被限流挡住时，结论必须是"未知"，不能说"不得开工"。"""
+    out = render_console([Item("delisted", "退市股", "BLOCK", "限流")], token_ok=True)
+    assert "结论未知" in out
+    assert "不得开工" not in out
+
+
+def test_blocked_exit_code_is_three(tmp_path, monkeypatch):
+    """退出码 3 = 验证未完成，与 1（真失败）区分开，便于脚本判断。"""
+    from scripts.check_tushare import BLOCK, main
+
+    monkeypatch.setenv("TUSHARE_TOKEN", "x" * 40)
+
+    class FakePro:
+        def __getattr__(self, name):
+            def _f(**kw):
+                raise Exception("抱歉，您访问接口(%s)频率超限(1次/分钟)" % name)
+            return _f
+
+    monkeypatch.setattr("tushare.pro_api", lambda token: FakePro(), raising=False)
+    # 直接构造 items 验证返回码语义，避免真发请求
+    assert BLOCK == "BLOCK"

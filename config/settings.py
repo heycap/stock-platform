@@ -25,7 +25,7 @@ ENV_TUSHARE_TOKEN = "TUSHARE_TOKEN"
 ENV_FILE = PROJECT_ROOT / ".env"
 
 
-def load_dotenv(path: Path = ENV_FILE) -> dict[str, str]:
+def load_dotenv(path: Path | None = None) -> dict[str, str]:
     """极简 .env 解析，零依赖。
 
     支持：
@@ -36,12 +36,16 @@ def load_dotenv(path: Path = ENV_FILE) -> dict[str, str]:
 
     不支持多行值、变量插值——用不上，也就不写，省得引入隐藏行为。
     文件不存在时返回空字典（不是错误：全新克隆的仓库本来就没有 .env）。
+
+    注意 path 的默认值在**运行时**才解析：写成 `path=ENV_FILE` 会在函数定义时求值，
+    之后改 settings.ENV_FILE 就不生效了——测试想隔离 .env 会做不到。
     """
+    target = Path(path) if path is not None else ENV_FILE
     result: dict[str, str] = {}
-    if not path.exists():
+    if not target.exists():
         return result
 
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in target.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
