@@ -144,7 +144,7 @@ stock-platform/
 cd stock-platform
 python -m pip install -r requirements.txt   # M00 阶段只需 pytest
 python main.py --help                       # 三个子命令
-python -m pytest -q                         # 68 项，应全绿
+python -m pytest -q                         # 76 项，应全绿
 ```
 
 `daily` / `backtest` / `report` 目前只做 preflight 常量自检后抛 `NotImplementedError`——**这是刻意的**，M01 之前不该有任何"看起来能跑"的假输出。
@@ -175,7 +175,7 @@ python -m pytest -q                         # 68 项，应全绿
 | --- | --- |
 | 战略方针 | v1.8，九轮修订，口径已自洽（见文末修订记录） |
 | 工程文档 | 本包，v1.10（见 `docs/CHANGELOG-v1.10.md`） |
-| 代码 | **M00 完成 + 常量对齐**（v0.1.5，68 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
+| 代码 | **M00 完成 + 常量对齐**（v0.1.5，76 项测试全绿）；**M01 可开工**（先过 T11 数据源验证） |
 | 待决策 | 15 项，见 `docs/TODO.md`（T03 已定；T15 市值门槛为 M01 唯一未定参数） |
 | 数据源 | Tushare 2000 积分档（≈¥17/月），密钥未配置 |
 | 实盘 | 禁止。须先通过 P3（模拟盘 200 笔） |
