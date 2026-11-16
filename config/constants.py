@@ -195,9 +195,36 @@ STOP_LOSS_MAIN = -0.07              # 主板（当前策略唯一启用的档位
 # 战略 §4.3 的 −12% 分档已删除。此值仅为将来放开时免于重算，不得用于成交判定。
 STOP_LOSS_GEM_REFERENCE = -0.12     # 创业板 / 科创板（20% 涨跌幅）
 
-TAKE_PROFIT_1 = 0.08                # 减 1/3
-TAKE_PROFIT_2 = 0.15                # 再减 1/3
-TRAILING_DRAWDOWN = 0.05            # 剩余 1/3 自最高点回撤 5% 清仓
+# --- 止盈结构（2026-11-16 老板拍板：2 万本金下取消分批止盈）---
+#
+# ⛔ 为什么改：原设计 +8% 减 1/3、+15% 再减 1/3、剩余 1/3 交移动止盈，
+# 单票完整交易最多 1 买 + 3 卖 = 4 笔委托。但 2,857 元一票、每段卖出仅 952 元，
+# 952 × 万2.5 = 0.24 元 < 5 元下限，每段都按 5 元收。
+# 实测期望佣金从 0.35% 抬到 0.455%、滑点 0.10% 抬到 0.130%，
+# 往返 0.502% → 0.638%（年化 10.4% → 13.3%；含止损口径 16.1%，越过 15% 红线）。
+# 8% 净目标下毛收益须做 21.3%，数学上不自洽。
+#
+# 决议：单笔一次卖出，委托笔数恒为 2（1 买 1 卖）。成本模型 round_trip_cost()
+# 正好按 2 笔推导，改完反而变对了——不需要新的成本函数。
+#
+# 触发顺序（任一满足即全仓卖出）：
+#   1. 止损 −7%
+#   2. 绝对止盈 +15%
+#   3. 移动止盈：自达到 +8% 起跟踪，自最高点回撤 5% 清仓
+#   4. 时间止盈：满 12 日且尚未启动移动止盈
+LADDER_ENABLED = False              # 分批止盈开关。True 时成本模型失效，见上
+TAKE_PROFIT_ARM = 0.08              # 移动止盈启动线（原 TAKE_PROFIT_1，不再减仓）
+TAKE_PROFIT_ALL = 0.15              # 绝对止盈：全仓一次卖出（原 TAKE_PROFIT_2）
+TRAILING_DRAWDOWN = 0.05            # 自最高点回撤 5% 全仓清仓
+ORDERS_PER_ROUND_TRIP = 2           # 1 买 1 卖。成本模型按此推导，改它必须重算全部成本
+
+# 成本模型的前提校验：ladder 开启时委托数 > 2，round_trip_cost() 会低估
+assert not LADDER_ENABLED, (
+    "分批止盈已启用，但 round_trip_cost() 是按 1 买 1 卖推导的，"
+    "会低估分段卖出的最低佣金。启用前必须先实现 expected_round_trip_cost()。"
+)
+assert ORDERS_PER_ROUND_TRIP == 2, "round_trip_cost() 硬编码 1 买 1 卖，改委托数须同步改函数"
+
 GAP_UP_SKIP = 0.05                  # 高开 >5% 跳过买入
 GAP_DOWN_SKIP = -0.03               # 低开 <-3% 跳过买入
 
@@ -359,7 +386,23 @@ KPI_EXPECTANCY = 0.16           # 每笔净 0.398% ÷ L 2.5% = 0.159R（原 0.28
 KPI_PROFIT_LOSS_RATIO = 2.4     # 不变：k=2.4 时年化 8.3% 仍达标
 
 P2_SHARPE_MIN = 0.35            # 取最终目标的 78%（原 0.80）
+
+# --- P3 门槛 A 的双通道（2026-11-16 老板拍板，对应 01 §五）---
+# 原口径「3 个月攒 200 笔」算术不成立：7 只 × 12 天 → 60 交易日仅约 5 个周期 ≈ 35 笔，
+# 攒满 200 笔需约 348 个交易日 ≈ 16.6 个月。故加时间通道，任一满足即通过。
+# 笔数门槛沿用 P3_MIN_TRADES，不另立常量（同一个数字只能有一个名字）。
 P3_MIN_TRADES = 200             # 不变：统计功效要求与资金无关
+P3_MIN_DAYS = 250               # 新增：时间通道最少交易日（约一年）
+P3_BOOTSTRAP_BLOCK = 10         # Block Bootstrap 分块长度（交易日），保留日收益自相关
+P3_BOOTSTRAP_ITER = 10_000      # 自助抽样次数
+P3_BOOTSTRAP_ALPHA = 0.05       # 取 5% 分位作单侧下界
+P3_BOOTSTRAP_SEED = 42          # 固定种子，保证结果可复现
+
+# --- 回测轮次（2026-11-16 老板拍板，对应 M08 §0）---
+# 历史财报是修正后值，抓不到原始版本 → 轮 1 只跑历史可信的维度。
+BACKTEST_ROUND = 1
+ROUND1_AVAILABLE_DIMS = ("technical", "moneyflow")
+FINAPIT_MIN_MONTHS_FOR_ROUND2 = 6   # 攒满 6 个月无断档 PIT 才可进轮 2
 
 GIVEUP_K = 1.8
 GIVEUP_WINRATE = 0.40
@@ -538,5 +581,5 @@ def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.8"
+CONSTANTS_VERSION = "1.9"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"

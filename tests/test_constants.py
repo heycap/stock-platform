@@ -498,3 +498,56 @@ def test_halt_red_is_tighter_than_target_after_c_plan():
     """
     assert C.KPI_ANNUAL_RETURN == 0.08
     assert C.ACCOUNT_HALT_ANNUAL_COST_RED / C.KPI_ANNUAL_RETURN > 1.8
+
+
+# ----------------------------------------------------------------------
+# 2026-11-16 三条拍板决议的钉死断言
+# ----------------------------------------------------------------------
+
+
+def test_ladder_disabled_so_cost_model_holds():
+    """取消分批止盈后，round_trip_cost() 的「1 买 1 卖」前提才成立。
+
+    这是本轮最关键的一条防御：如果有人把 LADDER_ENABLED 改回 True，
+    成本会从 0.502% 跳到 0.638%（年化 10.4%→13.3%），但代码不会报错。
+    常量模块里的 assert 已能拦住，这里再从测试侧拦一次。
+    """
+    assert C.LADDER_ENABLED is False
+    assert C.ORDERS_PER_ROUND_TRIP == 2
+
+    # 2 万 / 7 只 = 2,857 元/票，往返必须是 0.502% 而不是 0.638%
+    cost = C.round_trip_cost(2857)
+    assert abs(cost - 0.00502) < 1e-6, f"往返成本 {cost:.6f} 偏离 0.502%"
+    assert cost < 0.006, "若超 0.6%，说明成本模型又按多笔委托算了"
+
+
+def test_take_profit_levels_are_ordered():
+    """启动线 < 绝对止盈线，且移动止盈回撤小于启动线（否则一启动就清仓）。"""
+    assert 0 < C.TAKE_PROFIT_ARM < C.TAKE_PROFIT_ALL
+    assert 0 < C.TRAILING_DRAWDOWN < C.TAKE_PROFIT_ARM
+
+
+def test_p3_dual_channel_constants():
+    """门槛 A 双通道：笔数沿用旧常量，新增时间通道，且两者都要能用。"""
+    assert C.P3_MIN_TRADES == 200
+    assert C.P3_MIN_DAYS == 250
+    # 分块长度必须能整除出一个合理的块数，否则自助法退化
+    assert 2 <= C.P3_BOOTSTRAP_BLOCK <= 30
+    assert C.P3_MIN_DAYS / C.P3_BOOTSTRAP_BLOCK >= 8
+    assert 0 < C.P3_BOOTSTRAP_ALPHA < 0.5
+    assert C.P3_BOOTSTRAP_ITER >= 1000, "抽样次数太少，分位数不稳"
+
+
+def test_backtest_round1_excludes_untrustworthy_dims():
+    """轮 1 只能用量价与资金流——财务/估值/消息/AI 历史不可信。"""
+    assert C.BACKTEST_ROUND == 1
+    assert set(C.ROUND1_AVAILABLE_DIMS) == {"technical", "moneyflow"}
+    for bad in ("fundamental", "valuation", "news", "ai"):
+        assert bad not in C.ROUND1_AVAILABLE_DIMS, f"{bad} 历史不可信，不该在轮 1 里"
+    assert C.FINAPIT_MIN_MONTHS_FOR_ROUND2 >= 6
+
+
+def test_giveup_fallback_consistent_with_c_plan():
+    """放弃线回落区间必须低于当前目标 8%，否则"回落"不成立。"""
+    lo, hi = C.GIVEUP_RETURN_FALLBACK
+    assert 0 < lo < hi < C.KPI_ANNUAL_RETURN
