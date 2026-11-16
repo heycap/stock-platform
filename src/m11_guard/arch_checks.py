@@ -102,3 +102,80 @@ def assert_halt_single_entry(root: str | Path = "src") -> None:
             "必须改为统一调用 config.constants.should_halt_new_position()，"
             "由它按 HALT_POLICY='strict' 取严并记录两个机制的状态。"
         )
+
+
+# ---------------------------------------------------------------
+# 第二类检查：战略方针只能有一份
+# ---------------------------------------------------------------
+#
+# 背景（本仓真实事故，2026-11-16 一天内发生两次）：
+#   第一次：战略方针在工作区根目录，云端还有一份「权威副本」，规则写成
+#           "战略改云端、工程改 git"——两份权威。历史上因此丢过整节 §8。
+#   第二次：迁入 docs/ 后，老板又从回收站把原文件恢复到仓库根目录，
+#           于是 docs/战略方针.md（v1.11）与 A股选股交易平台_战略方针_v1.0.md
+#           （v1.10）同时存在，正文 807 行一模一样，只有头尾不同。
+#
+#   这类问题不报错、不影响构建，只会让人改错文件——而且**改完发现没生效**，
+#   然后重复改一遍。跟熔断那个坑是同一类：结构上允许，就会被用错。
+#
+# 判据不看文件名（文件名里带 v1.0 而内容是 v1.10，本来就是漂移），
+# 而是看**首行标题**：所有 Markdown 里以「战略方针」为标题的都算。
+
+STRATEGY_DOC_TITLE_MARK = "· 战略方针"
+STRATEGY_DOC_CANONICAL = "docs/战略方针.md"
+
+
+def check_single_strategy_doc(project_root: str | Path = ".") -> list[Violation]:
+    """扫描整个仓库，找标题为「战略方针」的 Markdown。多于一份即违规。
+
+    只读每个 .md 的第一行（标题），不读全文——仓库里有几十份大文档，
+    全读一遍纯浪费，而标题重复足以判定。
+    """
+    root = Path(project_root)
+    if not root.exists():
+        return []
+
+    skip_dirs = {".git", "__pycache__", "node_modules", ".workbuddy", "venv", ".venv"}
+    found: list[Violation] = []
+
+    for md in sorted(root.rglob("*.md")):
+        if any(part in skip_dirs for part in md.parts):
+            continue
+        try:
+            with md.open(encoding="utf-8") as fh:
+                first = fh.readline().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if STRATEGY_DOC_TITLE_MARK in first:
+            rel = md.relative_to(root).as_posix()
+            found.append(Violation(file=rel, line=1, token=STRATEGY_DOC_TITLE_MARK, snippet=first[:100]))
+    return found
+
+
+def assert_single_strategy_doc(project_root: str | Path = ".") -> None:
+    """不通过就抛 AssertionError。
+
+    比 check_single_strategy_doc 多判一条：即使全仓只有一份，也必须正好是
+    规范路径，否则文档里的引用（README / SOP / 工程索引）全部指向空。
+    """
+    found = check_single_strategy_doc(project_root)
+    files = [v.file for v in found]
+
+    if not found:
+        raise AssertionError(
+            f"找不到战略方针（标题应含「{STRATEGY_DOC_TITLE_MARK}」）。"
+            f"规范位置：{STRATEGY_DOC_CANONICAL}"
+        )
+    if len(found) > 1:
+        detail = "\n".join(f"  - {f}" for f in files)
+        raise AssertionError(
+            "仓库里有不止一份战略方针，改错文件不会有任何报错：\n"
+            f"{detail}\n"
+            f"只保留 {STRATEGY_DOC_CANONICAL}，其余删除。"
+            "（2026-11-16 一天内已因这个坑丢过一次改动，所以做成硬检查）"
+        )
+    if files[0] != STRATEGY_DOC_CANONICAL:
+        raise AssertionError(
+            f"战略方针位置不对：实际 {files[0]}，规范 {STRATEGY_DOC_CANONICAL}。"
+            "README / SOP / 工程索引三处引用都指向 docs/战略方针.md。"
+        )

@@ -14,7 +14,9 @@ import pytest
 
 from src.m11_guard.arch_checks import (
     assert_halt_single_entry,
+    assert_single_strategy_doc,
     check_halt_single_entry,
+    check_single_strategy_doc,
 )
 
 SRC = Path("src")
@@ -117,3 +119,64 @@ def test_exempt_file_not_flagged():
     """arch_checks.py 自身含 token，必须被豁免（否则永远自报违规）。"""
     bad = check_halt_single_entry(SRC)
     assert not any("arch_checks" in v.file for v in bad)
+
+
+# ----------------------------------------------------------------------
+# 战略方针只能有一份（2026-11-16 一天内踩两次的坑）
+# ----------------------------------------------------------------------
+
+
+def test_only_one_strategy_doc_in_repo():
+    """真实仓库里必须正好一份，且在 docs/ 下。
+
+    这不是假设性问题：2026-11-16 迁入 docs/ 后，老板从回收站把原文件
+    恢复到仓库根目录，于是两份正文完全相同、只有头尾不同的战略方针并存。
+    改错文件不会有任何报错，改完发现"没生效"，然后重复改一遍。
+    """
+    assert_single_strategy_doc(".")
+
+
+def test_detects_duplicate_strategy_doc(tmp_path):
+    """注入一份根目录的副本 —— 必须被抓到。"""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "战略方针.md").write_text(
+        "# A 股选股交易平台 · 战略方针\n", encoding="utf-8"
+    )
+    (tmp_path / "A股选股交易平台_战略方针_v1.0.md").write_text(
+        "# A 股选股交易平台 · 战略方针 v1.0\n", encoding="utf-8"
+    )
+
+    found = check_single_strategy_doc(tmp_path)
+    assert len(found) == 2
+    with pytest.raises(AssertionError, match="不止一份"):
+        assert_single_strategy_doc(tmp_path)
+
+
+def test_detects_wrong_location(tmp_path):
+    """只有一份但放错位置 —— 也要报，因为三处文档引用会全部指向空。"""
+    (tmp_path / "A股选股交易平台_战略方针_v1.0.md").write_text(
+        "# A 股选股交易平台 · 战略方针\n", encoding="utf-8"
+    )
+    with pytest.raises(AssertionError, match="位置不对"):
+        assert_single_strategy_doc(tmp_path)
+
+
+def test_detects_missing_strategy_doc(tmp_path):
+    """一份都没有 —— 报错里要给出规范位置，别只说"找不到"。"""
+    with pytest.raises(AssertionError, match="docs/战略方针.md"):
+        assert_single_strategy_doc(tmp_path)
+
+
+def test_feedback_doc_title_not_confused(tmp_path):
+    """标题里只是"提到"战略方针的文档（如站会纪要、TODO）不该被误判。
+
+    检查器第一要求是不误报，否则会被绕过或关掉。
+    """
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "战略方针.md").write_text(
+        "# A 股选股交易平台 · 战略方针\n", encoding="utf-8"
+    )
+    (tmp_path / "docs" / "站会纪要.md").write_text(
+        "# 站会纪要手册\n\n> 战略方针回答「做什么、为什么」\n", encoding="utf-8"
+    )
+    assert len(check_single_strategy_doc(tmp_path)) == 1
