@@ -255,9 +255,40 @@ def test_avg_cap_gate_by_stage():
 
 
 def test_large_order_caliber_locked():
-    """大单口径写死，换源即视为新因子（宪法 B4）。"""
-    assert C.LARGE_ORDER_THRESHOLD == 1_000_000
+    """大单口径写死，换源即视为新因子（宪法 B4）。
+
+    ⛔ 2026-11-16 修：原断言 LARGE_ORDER_THRESHOLD == 1_000_000 把"特大单"当成了"大单"。
+    Tushare 官方分档：大单 20–100 万、特大单 ≥100 万。现按区间 + 字段名双重锁定，
+    防止有人只改阈值不改字段（或反之）造成差一档。
+    """
+    assert C.LARGE_ORDER_MIN == 200_000
+    assert C.LARGE_ORDER_MAX == 1_000_000
+    assert C.LARGE_ORDER_FIELD == "lg"
+    assert C.ELG_ORDER_MIN == 1_000_000
     assert C.LARGE_ORDER_SOURCE == "tushare_moneyflow"
+    # 区间必须首尾相接于特大单下界，否则中间留档空档
+    assert C.LARGE_ORDER_MAX == C.ELG_ORDER_MIN
+
+
+def test_amount_unit_is_yuan_everywhere():
+    """金额入库统一为元，源头单位单独标注。
+
+    这条防的是"隐性单位不统一"：不报错、但流动性门槛差 1000 倍。
+    """
+    assert C.AMOUNT_DB_UNIT == 1
+    assert C.MV_DB_UNIT == 1
+    assert C.PRICE_DB_UNIT == 1
+    # 源头单位是数据源事实，不是可调参数
+    assert C.AMOUNT_SOURCE_UNIT == 1_000        # Tushare 千元
+    assert C.MV_SOURCE_UNIT == 10_000           # Tushare 万元
+    assert C.MONEYFLOW_SOURCE_UNIT == 10_000    # Tushare 万元
+
+
+def test_rank_buffer_forms_hysteresis_band():
+    """换手缓冲：买入门槛必须严于持有门槛，且两者不能相等。"""
+    assert 0 < C.BUY_RANK_PCT < C.HOLD_RANK_PCT < 1
+    # 扫描点里必须包含生效值，否则 P2 扫完没法直接替换
+    assert (C.BUY_RANK_PCT, C.HOLD_RANK_PCT) in C.RANK_PCT_SCAN_CANDIDATES
 
 
 def test_forbidden_list_targets_actually_exist_in_constants():

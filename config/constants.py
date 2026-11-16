@@ -136,6 +136,22 @@ POSITION_COUNT_MIN = 5              # 软下限，不足时现金替代，不拒
 ENTRY_BATCH_1 = 0.60                # 首日建仓比例
 ENTRY_BATCH_2 = 0.40                # 次日建仓比例
 MAX_NEW_PER_DAY = 3                 # 每日新增上限
+
+# --- 换手缓冲区（2026-11-16 新增）---
+# 问题：若无缓冲，"每日取排名前 7"会让边缘名次每抖一次就产生一笔无效往返。
+# 2 万本金下一笔往返 0.5%，一年抖动 20 次就是 10% 本金。
+# 做法：买入门槛严、持有门槛松，形成滞回区间（hysteresis）。
+#   持仓且排名 ≤ HOLD_RANK_PCT  → 继续持有
+#   持仓且排名 >  HOLD_RANK_PCT  → 卖出
+#   空仓且排名 ≤ BUY_RANK_PCT    → 买入
+# 初值 10%/30% 为经验起点，P2 回测须扫 5/20、10/30、15/40 三档再定。
+BUY_RANK_PCT = 0.10                 # 买入：进池内前 10%
+HOLD_RANK_PCT = 0.30                # 持有：跌出前 30% 才卖
+RANK_PCT_SCAN_CANDIDATES = (        # P2 待扫点，不是生效值
+    (0.05, 0.20),
+    (0.10, 0.30),
+    (0.15, 0.40),
+)
 SINGLE_BUILD_MAX_ADV_RATIO = 0.015  # 单票建仓 ≤ 20 日均额 1.5%（宪法 18）
 
 # 仓位上限（状态机输出）
@@ -311,9 +327,19 @@ GATE_INCREMENTAL_MAX_CORR = 0.70
 # 因子必须绑定到以下四条假设之一（宪法 1）
 HYPOTHESES = ("H1", "H2", "H3", "H4")
 
-# 大单口径：写死不许改（宪法 B4）
-LARGE_ORDER_THRESHOLD = 1_000_000
+# --- 大单口径：必须与 Tushare moneyflow 字段严格对齐（宪法 B4）---
+#
+# ⛔ 2026-11-16 修：原写 LARGE_ORDER_THRESHOLD = 1_000_000 并称"大单"，
+# 但 Tushare 官方分档是——小单 <5万、中单 5–20万、大单 20–100万、特大单 ≥100万。
+# 即：≥100 万属特大单（elg），大单（lg）只有 20–100 万。
+# 旧写法把阈值和字段错配一档，用它筛"大单"实际筛的是特大单，反之亦然。
+# 来源：https://tushare.pro/document/2?doc_id=170（2026-11-16 核对）
+LARGE_ORDER_MIN = 200_000           # 大单下界：20 万
+LARGE_ORDER_MAX = 1_000_000         # 大单上界：100 万（达到即转特大单）
+LARGE_ORDER_FIELD = "lg"            # 对应 buy_lg_amount / sell_lg_amount
+ELG_ORDER_MIN = 1_000_000           # 特大单下界：100 万，字段 elg，MVP 不用，留档
 LARGE_ORDER_SOURCE = "tushare_moneyflow"
+# 单位：moneyflow 的 *_amount 是万元，入库前乘 MONEYFLOW_SOURCE_UNIT
 
 
 # ============================================================
@@ -386,9 +412,28 @@ DATE_FMT = "%Y%m%d"
 DATE_LEN = 8
 STOCK_CODE_LEN = 9              # 如 600519.SH
 
-# 金额单位换算（数据库口径，见 03-数据契约 §十三）
-AMOUNT_DB_UNIT = 1000           # daily_bar.amount 单位是千元
-MV_DB_UNIT = 10_000             # total_mv / circ_mv 单位是万元
+# --- 金额单位（见 03-数据契约 §十三）---
+#
+# ⛔ 2026-11-16 修：原来 03 写"库内千元、计算前转"，M01 写"入库统一转元"，
+# 两句话同时成立是不可能的。隐性不统一不会报错，但流动性门槛会差 1000 倍，
+# 且这类错误"看起来一切正常"——所以统一为**入库即元**，只在 M01 转一次。
+#
+# 约定：带 _SOURCE_ 的是数据源原始单位，带 _DB_ 的是入库后单位。
+# 业务代码一律假定库内已是元，只读 DB 单位，不许再乘除。
+AMOUNT_SOURCE_UNIT = 1_000        # Tushare daily.amount 原始：千元
+MV_SOURCE_UNIT = 10_000           # Tushare daily_basic.total_mv/circ_mv 原始：万元
+MONEYFLOW_SOURCE_UNIT = 10_000    # Tushare moneyflow.*_amount 原始：万元
+PRICE_SOURCE_UNIT = 1             # 价格原始就是元
+
+AMOUNT_DB_UNIT = 1                # daily_bar.amount 入库为元（M01 已乘 1000）
+MV_DB_UNIT = 1                    # total_mv / circ_mv 入库为元（M01 已乘 10000）
+PRICE_DB_UNIT = 1                 # 价格入库为元
+
+# 单位校验用的容差：成交额 / (成交量×100股) 应落在当日最低价~最高价之间，
+# 偏离超此比例说明单位错了（差 1000 倍会直接爆掉）。
+UNIT_CHECK_PRICE_RATIO_MIN = 0.85
+UNIT_CHECK_PRICE_RATIO_MAX = 1.15
+UNIT_CHECK_PASS_RATE = 0.98       # 至少 98% 的记录通过才算单位正确
 
 
 # ============================================================
@@ -493,5 +538,5 @@ def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.7"
+CONSTANTS_VERSION = "1.8"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"
