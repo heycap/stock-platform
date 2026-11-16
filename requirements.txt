@@ -20,6 +20,12 @@ numpy>=1.26
 tushare>=1.4.24
 six>=1.16
 
+# ---- BaoStock：Tushare 的零成本替代/交叉校验源（2026-11-16 新增）----
+# 免注册、免 token、免积分。退市股 342 只、后复权、停牌状态、preclose 均可用（T11 四项全过）。
+# 缺口：没有 moneyflow（资金流），资金维度仍需 Tushare。
+# ⚠️ 日期格式只认 YYYY-MM-DD，与 Tushare 的 YYYYMMDD 不同——切换两源时最容易踩这个。
+baostock>=0.8
+
 # ---- 后续模块引入（先注释，避免现在就装一堆用不上的）----
 # statsmodels>=0.14    # M08 Brinson / SMB-MOM 回归
 # jinja2>=3.1          # M10 HTML 报告

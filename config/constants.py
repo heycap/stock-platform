@@ -271,6 +271,53 @@ LIMIT_PCT_BY_BOARD = {
     BOARD_BSE: LIMIT_PCT_BSE,
 }
 
+# --- 交易制度：整手与价格档位（2026-11-16 新增）---
+#
+# 为什么必须显式建模：M03 之前直接按金额下单，等于假设可以买 3.7 股。
+# 真实规则是「买入必须 100 股整数倍」，这会引出两个后果：
+#   ① 小资金买不起高价股一手 → 信号执行率（PILOT_EXEC_RATE_MIN）被系统性拉低
+#   ② 按金额算的仓位会被整手取整向下截断 → 实际仓位低于目标，avg_cap 偏低
+#
+# 取整方向只能是**向下**：向上会超出可用资金。所以整手约束天然带一个
+# 「取整损耗」，在 2 万本金下这个损耗不可忽略（一只 30 元的票，2857 元只够买 95 股 → 0 股）。
+LOT_SIZE = 100                      # 一手 = 100 股，买入必须为其整数倍
+PRICE_TICK_MAIN = 0.01              # 报价最小变动单位：沪深 0.01 元
+# 碎股规则：卖出时不足一手的部分必须一次性全额卖出，不能拆
+ODD_LOT_MUST_SELL_ALL = True
+
+# 涨停价取整规则（用于自己算 limit_up/limit_down，BaoStock 不直供）
+# 沪深：四舍五入到 0.01 元；北交所：向下取整。当前策略只做主板，但显式写下来防错。
+LIMIT_PRICE_ROUNDING = {
+    BOARD_MAIN: "round_half_up",
+    BOARD_GEM: "round_half_up",
+    BOARD_STAR: "round_half_up",
+    BOARD_ST: "round_half_up",
+    BOARD_BSE: "floor",
+}
+
+
+def shares_from_budget(budget: float, price: float) -> int:
+    """给定预算与股价，算能买几股（整手向下取整）。
+
+    这是 M03/M06 唯一合法的股数计算入口。禁止在业务代码里写 `int(金额/价格)`——
+    那会漏掉整手约束，让回测假设「可以买 3.7 股」，系统性高估小资金的可执行性。
+
+    返回 0 表示买不起一手（不是错误，是真实约束）。
+    """
+    if price <= 0:
+        raise ValueError(f"股价必须为正，实际 {price}")
+    if budget <= 0:
+        return 0
+    lots = int(budget // (price * LOT_SIZE))
+    return lots * LOT_SIZE
+
+
+def min_budget_for_one_lot(price: float) -> float:
+    """买一手所需的最低预算（不含费用）。用于池子过滤：买不起的票不该进候选。"""
+    if price <= 0:
+        raise ValueError(f"股价必须为正，实际 {price}")
+    return price * LOT_SIZE
+
 
 # ============================================================
 # 六、六维权重（对应 02 §六）
@@ -581,5 +628,5 @@ def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.9"
+CONSTANTS_VERSION = "1.10"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"

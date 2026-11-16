@@ -551,3 +551,55 @@ def test_giveup_fallback_consistent_with_c_plan():
     """放弃线回落区间必须低于当前目标 8%，否则"回落"不成立。"""
     lo, hi = C.GIVEUP_RETURN_FALLBACK
     assert 0 < lo < hi < C.KPI_ANNUAL_RETURN
+
+
+# ----------------------------------------------------------------------
+# 整手约束（2026-11-16 新增）
+# ----------------------------------------------------------------------
+
+
+def test_shares_always_multiple_of_lot():
+    """买入股数必须是 100 的整数倍，且只能向下取整（向上会超预算）。"""
+    assert C.shares_from_budget(2857, 10.0) == 200        # 285 股 → 200
+    assert C.shares_from_budget(2857, 28.57) == 100       # 恰好一手
+    assert C.shares_from_budget(2857, 28.58) == 0         # 差一分钱就买不起
+    assert C.shares_from_budget(100000, 7.33) == 13600    # 13642 股 → 13600
+    for budget, price in [(2857, 10.0), (50000, 3.14), (999, 0.99)]:
+        assert C.shares_from_budget(budget, price) % C.LOT_SIZE == 0
+
+
+def test_shares_from_budget_returns_zero_when_unaffordable():
+    """买不起一手返回 0，不抛异常——这是真实约束，不是错误。"""
+    assert C.shares_from_budget(2857, 30.0) == 0
+    assert C.shares_from_budget(100, 100.0) == 0
+    assert C.shares_from_budget(0, 10.0) == 0
+
+
+def test_shares_from_budget_rejects_bad_price():
+    """股价为 0 或负必须抛异常，不许静默返回 0 让调用方以为"买不起"。"""
+    import pytest
+    for bad in (0, -1.5):
+        with pytest.raises(ValueError):
+            C.shares_from_budget(1000, bad)
+
+
+def test_min_budget_for_one_lot():
+    """一手最低预算 = 股价 × 100。用于池子过滤：买不起的票不该进候选。"""
+    assert C.min_budget_for_one_lot(10.0) == 1000.0
+    assert C.min_budget_for_one_lot(28.57) == 2857.0
+
+
+def test_seven_positions_cannot_buy_high_priced_stocks():
+    """2 万 / 7 只 → 单票 2857 元 → 股价超 28.57 元买不起一手。
+
+    这条不是"缺陷报告"，是把真实约束钉在测试里。它意味着：
+    池子里高价股对 2 万本金实际不可交易，PILOT_EXEC_RATE_MIN=0.70 会因此被拉低。
+    C 方案定 7 只时没算这个，P2 必须用真实股价分布复核。
+    """
+    budget = C.PILOT_CAPITAL / 7
+    assert abs(budget - 2857.14) < 0.1
+    # 28.57 元能买一手，28.58 元买不起
+    assert C.shares_from_budget(budget, 28.57) == 100
+    assert C.shares_from_budget(budget, 28.58) == 0
+    # 50 元的票需要 5000 元一手，是单票预算的 1.75 倍
+    assert C.min_budget_for_one_lot(50.0) > budget * 1.7

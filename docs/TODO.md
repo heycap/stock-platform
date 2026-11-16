@@ -519,6 +519,34 @@ python scripts/check_tushare.py --write
 
 **若 1 无权限**：把 `config.constants.ST_SOURCE` 改为 `"limit_price"`，同步修改 `test_st_source_declared` 的断言，并在报告中标注"ST 判定为推断值"。
 
+#### ✅ 2026-11-16 更新：BaoStock 四项全过，额度阻塞已可绕开
+
+跑法：`python scripts/check_baostock.py --write`（零成本、免注册、免 token）
+
+| 项 | 结果 | 实测值 |
+| --- | --- | --- |
+| 退市股可得性 | **PASS** | **342 只**（占全部股票 6.1%），样例含 2006 年起退市股 |
+| 后复权 | **PASS** | 茅台 2024-01-02 后复权 11743.36 vs 不复权 1685.01（比值 6.97） |
+| 停牌状态 | **PASS** | `tradestatus` 字段可用（1 正常 / 0 停牌） |
+| 涨跌停推算 | **PASS** | `preclose` + `pctChg` 齐备，可自行推算（不直供 limit_up） |
+
+**这意味着 M01 不必等 Tushare 充值就能开工。** 量价、复权、停牌、退市股这四样是 M01 的主体。
+
+**但 BaoStock 缺一块：没有资金流（moneyflow）。** 资金维度权重 0.25，轮 1 回测要用。
+三条路：
+
+| 路 | 做法 | 代价 |
+| --- | --- | --- |
+| A | 量价走 BaoStock，资金流另充 Tushare 2000（¥200） | 两套数据源，口径要交叉校验；¥200 |
+| B | 轮 1 只用技术面（0.45 → 归一化为 1.0） | 资金假设完全没验，轮 2 要重做 |
+| C | 暂用 BaoStock，资金因子推迟到 P1 再定 | M01 先建表和拉量价，不阻塞 |
+
+**建议 A**：¥200 的 Tushare 2000 档能拿 `moneyflow`（2000 起）、`trade_cal`、`stk_limit`、`suspend_d`，
+与 BaoStock 交叉校验退市股与复权口径正好互证。**但这笔钱不再是"卡点"，而是"补最后一块"。**
+
+**依赖**：`baostock` 已加进 requirements。注意它只认 **YYYY-MM-DD** 日期格式（Tushare 是 YYYYMMDD），
+切换两个源时最容易踩这个坑——已验证并写进脚本注释。
+
 ---
 
 ### T11b · Tushare 财务数据覆盖率 🟡 中
