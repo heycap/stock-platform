@@ -756,5 +756,5 @@ def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.11"
+CONSTANTS_VERSION = "1.12"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"

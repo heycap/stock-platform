@@ -67,6 +67,7 @@ class TushareClient:
         self.calls = 0
         self.retries = 0
         self.rate_limits = 0            # 累计撞到 429 的次数，供上层观测
+        self.upstream_retries = 0       # 累计「上游接口异常」重试次数
 
     def call(self, api_name: str, params: dict | None = None,
              fields: str = "", retries: int = TUSHARE_RETRY_MAX,
@@ -147,6 +148,14 @@ class TushareClient:
             if data.get("code") == 429:
                 self.rate_limits += 1
                 time.sleep(self._backoff(api_name, data, attempt))
+                continue
+            # 上游接口异常（中转打到 Tushare 失败）也是瞬时的：
+            # 实测 msg = "上游接口异常: Expecting value: line 1 column 1 (char 0)"
+            # —— 说明中转收到的是 HTML 错误页而不是 JSON，等几秒通常会好。
+            # 只对**这一条特定文案**重试：其它 code=-1 可能是真错误，不重试。
+            if data.get("code") == -1 and "上游接口异常" in str(data.get("msg", "")):
+                self.upstream_retries += 1
+                time.sleep(min(3.0 * (2 ** attempt), 30.0))
                 continue
             raise TushareError(api_name, data.get("code"), str(data.get("msg"))[:300])
 

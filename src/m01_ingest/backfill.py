@@ -51,6 +51,12 @@ from config.constants import (  # noqa: E402
     VOL_SOURCE_UNIT,
 )
 from src.m01_ingest.adjust import derive_adj_factor, validate_adjust  # noqa: E402
+from src.m01_ingest.pipeline import (  # noqa: E402
+    done_cursors,
+    now_str,
+    save_checkpoint,
+    trading_dates,
+)
 
 # 列顺序必须与 _BAR_FIELD_COUNT 一致。
 # 曾经漏过一列导致 30 只票全失败（"uses 19, and there are 18 supplied"），
@@ -237,33 +243,6 @@ def build_suspended_rows(conn, trade_date: str,
     return rows, no_hist, bj_skipped
 
 
-def _save_checkpoint(conn, task: str, cursor: str, status: str,
-                     rows: int = 0, error: str | None = None) -> None:
-    conn.execute(
-        """INSERT INTO checkpoint(task, cursor, status, rows_written, error, updated_at)
-           VALUES (?,?,?,?,?,?)
-           ON CONFLICT(task) DO UPDATE SET
-             cursor=excluded.cursor, status=excluded.status,
-             rows_written=checkpoint.rows_written + excluded.rows_written,
-             error=excluded.error, updated_at=excluded.updated_at""",
-        (task, cursor, status, rows, error, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-    )
-    conn.commit()
-
-
-def _done_tasks(conn, prefix: str) -> set[str]:
-    return {r[0] for r in conn.execute(
-        "SELECT task FROM checkpoint WHERE status='DONE' AND task LIKE ?", (f"{prefix}%",))}
-
-
-def trading_dates(client, start: str, end: str) -> list[str]:
-    resp = client.call("trade_cal", {
-        "exchange": "SSE", "start_date": start, "end_date": end,
-        "limit": TUSHARE_MAX_LIMIT})
-    days = [r["cal_date"] for r in client.to_records(resp) if str(r["is_open"]) == "1"]
-    return sorted(days)
-
-
 SEED_LOOKBACK_DAYS = 40
 
 
@@ -344,14 +323,14 @@ def run_stage_one(client, conn, start: str, end: str, resume: bool) -> StageStat
         return st
     print(f"阶段一：{len(days)} 个交易日（{days[0]} ~ {days[-1]}）")
 
-    done = _done_tasks(conn, "day:") if resume else set()
+    done = done_cursors(conn, "day:") if resume else set()
     if resume and done:
         print(f"  续传：已完成 {len(done)} 天，跳过")
 
     consec_fail = 0
     for i, d in enumerate(days, 1):
         task = f"day:{d}"
-        if task in done:
+        if d in done:
             st.dates_skipped += 1
             continue
         try:
@@ -375,13 +354,13 @@ def run_stage_one(client, conn, start: str, end: str, resume: bool) -> StageStat
             st.rows += len(rows)
             st.dates_done += 1
             consec_fail = 0
-            _save_checkpoint(conn, task, d, "DONE", len(rows))
+            save_checkpoint(conn, task, d, "DONE", len(rows))
             if i % 20 == 0 or i == len(days):
                 print(f"  [{i:>4}/{len(days)}] {d} 累计 {st.rows:>7} 行", flush=True)
         except Exception as exc:  # noqa: BLE001
             st.failed_dates.append(d)
             consec_fail += 1
-            _save_checkpoint(conn, task, d, "FAILED", 0, f"{type(exc).__name__}: {exc}")
+            save_checkpoint(conn, task, d, "FAILED", 0, f"{type(exc).__name__}: {exc}")
             print(f"  [{i:>4}/{len(days)}] {d}  FAILED  {exc}", flush=True)
             if consec_fail >= 3 and st.dates_done == 0:
                 print("  ⚠️ 连续 3 天失败且零成功，中止（疑似服务或权限问题，别空转）")

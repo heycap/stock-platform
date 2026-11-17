@@ -20,7 +20,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from config.constants import CONSTANTS_VERSION  # noqa: E402
+from config.constants import BACKTEST_CAPITAL, CONSTANTS_VERSION  # noqa: E402
 from config.settings import load_settings  # noqa: E402
 from src.common.logging import get_logger  # noqa: E402
 from src.common.validate import ConstantError, validate_all  # noqa: E402
@@ -84,7 +84,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt = sub.add_parser("backtest", help="历史区间回测")
     p_bt.add_argument("--start", required=True, metavar="YYYYMMDD", help="开始日期")
     p_bt.add_argument("--end", required=True, metavar="YYYYMMDD", help="结束日期")
-    p_bt.add_argument("--capital", type=float, default=1_000_000, help="初始资金（元）")
+    # ⚠️ 默认值必须取自常量，不能硬编码。
+    # 原先写死 1_000_000，而 constants.BACKTEST_CAPITAL 也是 1_000_000 ——
+    # 两份独立来源，改一处忘另一处会让回测资金假设与实际不符，且不报错。
+    # 见 02 §2.3 可迁移性矩阵：回测用 100 万是为了得出「缩小到 2 万时哪些结论仍成立」。
+    p_bt.add_argument("--capital", type=float, default=BACKTEST_CAPITAL,
+                      help=f"初始资金（元），默认 {BACKTEST_CAPITAL:,}（= BACKTEST_CAPITAL）")
     p_bt.add_argument(
         "--universe", default="all", choices=["all", "csi300", "csi500"], help="标的池"
     )

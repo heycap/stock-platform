@@ -310,7 +310,7 @@ def test_stage_two_skips_empty(conn_with_bars):
 
 def test_resume_skips_done_dates(conn_with_bars):
     """已标记 DONE 的日期不再拉取。"""
-    bf._save_checkpoint(conn_with_bars, "day:20240102", "20240102", "DONE", 100)
+    bf.save_checkpoint(conn_with_bars, "day:20240102", "20240102", "DONE", 100)
     client = FakeClient({
         "trade_cal": [resp([
             ["SSE", "20240102", 1, ""], ["SSE", "20240103", 1, ""]], 
