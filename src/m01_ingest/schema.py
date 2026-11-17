@@ -84,11 +84,17 @@ CREATE TABLE IF NOT EXISTS daily_bar (
     low                REAL,
     close              REAL,
     pre_close          REAL,
+    pct_chg            REAL,            -- 当日涨跌幅（%，数据源原始值）
+                                        -- ⚠️ 必须存源头的、不能用 close/pre_close 自己算：
+                                        -- 它是复权因子对账的**唯一外部真值**。
+                                        -- 自己算的话，递推写反时两边一起反，校验永远通过。
     open_adj           REAL,            -- 后复权价，因子只用这四列
     high_adj           REAL,
     low_adj            REAL,
     close_adj          REAL,
     adj_factor         REAL,
+    adj_source         TEXT NOT NULL DEFAULT 'derived',
+                                        -- derived=自算（唯一主口径）/ vendor=数据源给的，仅校验
     vol                REAL,            -- 成交量（手）
     amount             REAL,            -- 成交额（元，M01 已由千元 ×1000）
     limit_up           REAL,            -- 涨停价（原始价口径）
@@ -238,7 +244,61 @@ TABLES: list[tuple[str, list[str]]] = [
     ("schema_version", [DDL_SCHEMA_VERSION]),
 ]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
+
+# 迁移：(版本号, 说明, [SQL...])。按版本升序执行，已执行过的跳过。
+#
+# 为什么需要迁移而不是改 CREATE TABLE：
+#   `CREATE TABLE IF NOT EXISTS` 对**已存在**的表完全不动，改了 DDL 也不会生效。
+#   所以加字段必须显式 ALTER，否则新库是新的、老库还是老样子，
+#   两边行为不一致且不报错——最难查的那种。
+#
+# 字段只增不改不删（03 §十三 第 2 条）：ALTER 只能 ADD COLUMN，不许 DROP/RENAME。
+MIGRATIONS: list[tuple[int, str, list[str]]] = [
+    (
+        2,
+        "daily_bar 加 adj_source：复权因子改自算，需区分 derived / vendor",
+        ["ALTER TABLE daily_bar ADD COLUMN adj_source TEXT NOT NULL DEFAULT 'derived'"],
+    ),
+    (
+        3,
+        "daily_bar 加 pct_chg：复权因子对账的外部真值，必须存源头的",
+        ["ALTER TABLE daily_bar ADD COLUMN pct_chg REAL"],
+    ),
+]
+
+
+def _columns(conn, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def migrate(conn, verbose: bool = True) -> list[str]:
+    """执行未应用的迁移。幂等：已存在的列会被跳过。
+
+    先查列是否存在再加，而不是靠版本号——因为版本号表可能被手工改动过，
+    列的存在性才是事实。这样重复执行也安全。
+    """
+    applied: list[str] = []
+    for version, note, stmts in MIGRATIONS:
+        for sql in stmts:
+            # 从 ALTER TABLE x ADD COLUMN y ... 里抠出表名与列名，做存在性检查
+            parts = sql.split()
+            if len(parts) >= 6 and parts[0].upper() == "ALTER" and parts[3].upper() == "ADD":
+                table, col = parts[2], parts[5]
+                if col in _columns(conn, table):
+                    continue
+            conn.execute(sql)
+            applied.append(f"v{version}: {note}")
+    if applied:
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_version(version, applied_at, note) VALUES (?,?,?)",
+            (SCHEMA_VERSION, _now(), "；".join(applied)))
+    conn.commit()
+    if verbose and applied:
+        print(f"迁移完成 {len(applied)} 项：")
+        for a in applied:
+            print(f"  + {a}")
+    return applied
 
 
 def table_names() -> list[str]:
@@ -261,9 +321,11 @@ def create_all(conn, verbose: bool = True) -> list[str]:
             created.append(name)
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version, applied_at, note) VALUES (?,?,?)",
-        (SCHEMA_VERSION, _now(), "M01 初始建表"),
+        (1, _now(), "M01 初始建表"),
     )
     conn.commit()
+    # 建表后立刻跑迁移，保证"新建库"与"老库升级"最终结构一致
+    migrate(conn, verbose=verbose)
     if verbose:
         print(f"建表完成：新建 {len(created)} 张，已存在 {len(TABLES) - len(created)} 张")
         for n in created:

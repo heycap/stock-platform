@@ -64,19 +64,27 @@ def test_expected_tables_present():
 
 
 def test_daily_bar_primary_key(mem_conn):
-    """(ts_code, trade_date) 复合主键：同日同票只能有一条。"""
+    """(ts_code, trade_date) 复合主键：同日同票只能有一条。
+
+    ⚠️ 必须写显式列名，不能 `INSERT INTO daily_bar VALUES (...)`。
+    隐式列序在加字段后会直接崩（2026-11-17 加 adj_source/pct_chg 时踩过），
+    而"字段只增不改"是 03 定的铁律 —— 意味着加字段是常态，测试不能依赖列序。
+    """
     schema.create_all(mem_conn, verbose=False)
-    row = ("600519.SH", "20240102", 100, 101, 99, 100.5, 99.8,
-           100, 101, 99, 100.5, 1.0, 1000, 1_000_000,
-           None, None, 0, 0, 0)
-    mem_conn.execute(
-        f"INSERT INTO daily_bar VALUES ({','.join('?' * 19)})", row)
+    cols = ("ts_code, trade_date, open, high, low, close, pre_close, pct_chg, "
+            "open_adj, high_adj, low_adj, close_adj, adj_factor, adj_source, "
+            "vol, amount, limit_up, limit_down, "
+            "is_suspended, is_limit_up_close, is_limit_down_close")
+    row = ("600519.SH", "20240102", 100, 101, 99, 100.5, 99.8, 0.7,
+           100, 101, 99, 100.5, 1.0, "derived",
+           1000, 1_000_000, None, None, 0, 0, 0)
+    n = len(cols.split(","))
+    mem_conn.execute(f"INSERT INTO daily_bar ({cols}) VALUES ({','.join('?' * n)})", row)
     # 同主键再插一次，REPLACE 语义下仍是 1 行
     mem_conn.execute(
-        f"INSERT OR REPLACE INTO daily_bar VALUES ({','.join('?' * 19)})", row)
+        f"INSERT OR REPLACE INTO daily_bar ({cols}) VALUES ({','.join('?' * n)})", row)
     mem_conn.commit()
-    n = mem_conn.execute("SELECT COUNT(*) FROM daily_bar").fetchone()[0]
-    assert n == 1
+    assert mem_conn.execute("SELECT COUNT(*) FROM daily_bar").fetchone()[0] == 1
 
 
 def test_st_period_allows_open_end(mem_conn):

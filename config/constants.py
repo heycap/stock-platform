@@ -574,6 +574,8 @@ VOL_SOURCE_UNIT = 100             # Tushare daily.vol 原始：手（1 手 = 100
 # 结果 amount 多乘了 1000，单位校验算出「均价/收盘 = 10.00」——差 10 倍而非 1000 倍，
 # 因为这个坑被「vol 是手」和「amount 是元」两处错误正好部分抵消。
 # **两处错互相掩盖，比一处错更难发现。**
+#
+# 2026-11-17 起 BaoStock 不再是主源，这组系数仅保留给交叉校验脚本用。
 BAOSTOCK_AMOUNT_SOURCE_UNIT = 1      # BaoStock amount 原始就是元
 BAOSTOCK_VOL_SOURCE_UNIT = 1         # BaoStock volume 原始就是股（除以 100 转手）
 
@@ -583,12 +585,57 @@ BAOSTOCK_VOL_SOURCE_UNIT = 1         # BaoStock volume 原始就是股（除以 
 # Tushare 按积分档位限频，另见 scripts/check_tushare.py 的 --throttle。
 BAOSTOCK_THROTTLE_SECONDS = 0.15
 
+# --- 主数据源与取数约束（2026-11-17）---
+#
+# 主源 = Tushare 中转（老板拍板接受，非官方直连、无 SLA，降级路径见 M01 §坑表）。
+# BaoStock 降为交叉校验，不再参与日常拉数。
+DATA_SOURCE_PRIMARY = "tushare"
+DATA_SOURCE_VALIDATE = "baostock"
+
+# 单次请求行数上限：官方 6000，中转服务本地校验也拦在 6000。
+#
+# ⚠️ 默认值是 5000，而全市场有 5300+ 只 —— **每次静默丢 300 多只，不报错**。
+# 实测：daily_basic 不传 limit 得 5000 行（恰好命中上限），传 6000 得 5329 行。
+# 所以业务代码**必须显式传 6000**，不能依赖默认值。
+#
+# 超限（如 9000）有时报 400「exceeds official maximum」、有时放行 ——
+# 中转的入参校验不稳定，**不能靠"超限被拒"兜底**，只能自己写死。
+TUSHARE_MAX_LIMIT = 6000
+TUSHARE_DEFAULT_LIMIT = 5_000     # 仅用于说明"默认值会截断"，禁止直接使用
+
+# 全市场股票数下限（2024 年后约 5300–5400）。低于此值说明被截断了。
+MIN_FULL_MARKET_ROWS = 5_000
+
+# 429 是并发限制而非分钟配额，按服务端 retry_after 等待后重试即可恢复。
+# 实测带重试 20/20 成功，有效速率约 42 次/分；压到 30 估耗时更诚实。
+TUSHARE_RETRY_MAX = 3
+TUSHARE_RETRY_DEFAULT_WAIT = 1    # retry_after 缺失时的兜底等待（秒）
+TUSHARE_RATE_EST_SLOW = 30        # 次/分钟，保守估
+TUSHARE_RATE_EST_FAST = 42        # 次/分钟，实测
+
 AMOUNT_DB_UNIT = 1                # daily_bar.amount 入库为元（M01 已乘 1000）
 MV_DB_UNIT = 1                    # total_mv / circ_mv 入库为元（M01 已乘 10000）
 PRICE_DB_UNIT = 1                 # 价格入库为元
 # 库内 vol 每 1 单位代表多少股。= 100 表示单位是「手」（与 Tushare 一致，
 # 便于将来两源混用时不打架）。BaoStock 原始给「股」，M01 入库时除以 100。
 VOL_DB_UNIT = LOT_SIZE
+
+# --- 复权因子口径（2026-11-17 新增）---
+#
+# 不调用 adj_factor 接口，从 daily 的 close/pre_close 递推。原因见 03 §一之二：
+#   按 trade_date 查 → 只返回当天除权股（40 行），不是全市场
+#   按 ts_code 查   → 返回密度不一致（600000 有 239 行，600519 只有 16 行）
+# 而 daily 每天全市场完整（600519 全年 242 行），且 pre_close 已做除权调整。
+ADJ_SOURCE_DERIVED = "derived"    # 自算（唯一合法口径）
+ADJ_SOURCE_VENDOR = "vendor"      # 数据源给的，仅校验用，不入主口径
+
+# 复权价自洽容差：close × adj_factor 与 close_adj 的最大允许偏差
+ADJ_ROUNDTRIP_TOLERANCE = 1e-6
+# 复权涨跌幅与 pct_chg 的容差。**这条才是防递推写反的关键**：
+# 自己算的因子与自己的复权价天生自洽，第一条永远能过；只有拿外部 pct_chg 对账才抓得住。
+ADJ_RETURN_TOLERANCE = 1e-4
+# 因子日环比下降超过此值即告警（配股可致合法下调，需人工核）
+ADJ_FACTOR_DROP_WARN = -1e-9
 
 # 单位校验用的容差：成交额 / (成交量×100股) 应落在当日最低价~最高价之间，
 # 偏离超此比例说明单位错了（差 1000 倍会直接爆掉）。
