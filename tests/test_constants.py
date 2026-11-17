@@ -210,8 +210,51 @@ def test_limit_pct_by_board_increasing():
     """涨跌幅必须分板块且递增：主板 < 双创 < 北交所（战略 §4.5）。"""
     assert C.LIMIT_PCT_BY_BOARD[C.BOARD_MAIN] == 0.10
     assert C.LIMIT_PCT_BY_BOARD[C.BOARD_GEM] == 0.20
-    assert C.LIMIT_PCT_BY_BOARD[C.BOARD_ST] == 0.05
     assert C.LIMIT_PCT_BY_BOARD[C.BOARD_BSE] == 0.30
+
+
+def test_st_limit_pct_switches_on_20260706():
+    """主板 ST 涨跌幅 2026-07-06 由 5% 放宽到 10%。
+
+    ⛔ 原断言 LIMIT_PCT_ST == 0.05 已过期。依据：上交所《交易规则（2026 年修订）》
+    2026-04-24 发布、2026-07-06 实施，「主板风险警示股票涨跌幅由 5% 调整为 10%」。
+    这条规则在项目期间变过，所以必须按日期取，不能用一个常量。
+    """
+    assert C.LIMIT_PCT_ST_SWITCH_DATE == "20260706"
+    assert C.LIMIT_PCT_ST_BEFORE_20260706 == 0.05
+    assert C.LIMIT_PCT_ST_SINCE_20260706 == 0.10
+
+    # 切换日前后各取一天
+    assert C.get_limit_pct(C.BOARD_ST, "20260703") == 0.05   # 周五，仍 5%
+    assert C.get_limit_pct(C.BOARD_ST, "20260706") == 0.10   # 切换当日即 10%
+    assert C.get_limit_pct(C.BOARD_ST, "20160101") == 0.05
+    assert C.get_limit_pct(C.BOARD_ST, "20261117") == 0.10
+
+    # 横杠格式也支持
+    assert C.get_limit_pct(C.BOARD_ST, "2026-07-06") == 0.10
+    assert C.get_limit_pct(C.BOARD_ST, "2026-07-03") == 0.05
+
+
+def test_get_limit_pct_non_st_boards_ignore_date():
+    """非 ST 板块不受日期影响，传任意日期都返回同一值。"""
+    for board, expect in [
+        (C.BOARD_MAIN, 0.10),
+        (C.BOARD_GEM, 0.20),
+        (C.BOARD_STAR, 0.20),
+        (C.BOARD_BSE, 0.30),
+    ]:
+        for d in ("20160101", "20260703", "20260706", "20261231"):
+            assert C.get_limit_pct(board, d) == expect
+
+
+def test_get_limit_pct_rejects_bad_input():
+    """板块不存在要抛异常；日期格式错也要抛，不许静默返回默认值。"""
+    import pytest
+    with pytest.raises(NotImplementedError):
+        C.get_limit_pct("SOMETHING", "20260101")
+    for bad in ("2026-7-6", "202607", "", "abcdefgh"):
+        with pytest.raises(ValueError):
+            C.get_limit_pct(C.BOARD_ST, bad)
 
 
 def test_kpi_giveup_line():

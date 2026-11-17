@@ -260,8 +260,28 @@ def get_stop_loss(board: str) -> float:
 # 涨跌幅档位：必须参数化，不得用单一 10% 档（战略 §4.5）
 LIMIT_PCT_MAIN = 0.10
 LIMIT_PCT_GEM = 0.20
-LIMIT_PCT_ST = 0.05
 LIMIT_PCT_BSE = 0.30
+
+# ⛔ 2026-11-17 修：主板 ST 的涨跌幅**变过**，不是常数。
+#
+# 依据（官方，已核）：
+#   上交所《交易规则（2026 年修订）》2026-04-24 发布、**2026-07-06 实施**：
+#   「将主板风险警示股票价格涨跌幅限制比例由 5% 调整为 10%」
+#   来源：sse.com.cn/aboutus/mediacenter/hotandd/c/c_20260424_10816474.shtml
+#   旁证：央视网 2026-07-06《A股交易新规今起施行》、中国经济网同日报道
+#
+# 所以回测跨 2016–2026 时，ST 涨跌幅按日期分两段，不能用一个常量：
+#   < 2026-07-06 : 主板 ST ±5%
+#   >= 2026-07-06: 主板 ST ±10%（与主板普通股一致）
+#   科创板 / 创业板 ST 全程 ±20%；北交所 ST ±30%（本次未变）
+#
+# 当前策略把 ST 排除在池外，所以这条不影响选股；但两点必须对：
+#   ① 校验数据源给的 limit_up/limit_down 时要用对档位
+#   ② 将来若放开 ST，按日期取值才不会算错涨跌停
+LIMIT_PCT_ST_BEFORE_20260706 = 0.05    # 历史口径
+LIMIT_PCT_ST_SINCE_20260706 = 0.10     # 现行口径
+LIMIT_PCT_ST_SWITCH_DATE = "20260706"  # 切换日，YYYYMMDD（与全库日期格式一致）
+LIMIT_PCT_ST = LIMIT_PCT_ST_SINCE_20260706   # 现行值，仅用于"今天"的口径
 
 LIMIT_PCT_BY_BOARD = {
     BOARD_MAIN: LIMIT_PCT_MAIN,
@@ -270,6 +290,32 @@ LIMIT_PCT_BY_BOARD = {
     BOARD_ST: LIMIT_PCT_ST,
     BOARD_BSE: LIMIT_PCT_BSE,
 }
+
+
+def get_limit_pct(board: str, trade_date: str) -> float:
+    """按板块 **和日期** 取涨跌幅档位。
+
+    为什么必须带日期：主板 ST 在 2026-07-06 由 5% 放宽到 10%（见上方依据）。
+    用固定表去回测跨该日期区间的历史，会给 2026 年 7 月前的 ST 股算出错误的涨跌停价，
+    进而让「一字板不可成交」的判断失效——**不报错，只是回测悄悄和实盘不一致**。
+
+    trade_date 用 YYYYMMDD 字符串（与全库日期格式一致，可直接字符串比较）。
+    """
+    if board not in LIMIT_PCT_BY_BOARD:
+        raise NotImplementedError(
+            f"板块 {board} 无涨跌幅档位。若为新增板块，先补 LIMIT_PCT_BY_BOARD。"
+        )
+    if board != BOARD_ST:
+        return LIMIT_PCT_BY_BOARD[board]
+
+    d = str(trade_date).replace("-", "")
+    if len(d) != 8 or not d.isdigit():
+        raise ValueError(f"trade_date 应为 YYYYMMDD，实际 {trade_date!r}")
+    return (
+        LIMIT_PCT_ST_SINCE_20260706
+        if d >= LIMIT_PCT_ST_SWITCH_DATE
+        else LIMIT_PCT_ST_BEFORE_20260706
+    )
 
 # --- 交易制度：整手与价格档位（2026-11-16 新增）---
 #
@@ -514,10 +560,35 @@ AMOUNT_SOURCE_UNIT = 1_000        # Tushare daily.amount 原始：千元
 MV_SOURCE_UNIT = 10_000           # Tushare daily_basic.total_mv/circ_mv 原始：万元
 MONEYFLOW_SOURCE_UNIT = 10_000    # Tushare moneyflow.*_amount 原始：万元
 PRICE_SOURCE_UNIT = 1             # 价格原始就是元
+VOL_SOURCE_UNIT = 100             # Tushare daily.vol 原始：手（1 手 = 100 股）
+
+# ⛔ 2026-11-17 修：BaoStock 的单位与 Tushare **完全不同**，不能共用上面那套。
+#
+# 实测（sh.600000，2024-01-02）：
+#   close = 6.60     元
+#   volume = 22,066,700   ← 是「股」，不是手
+#   amount = 146,066,303  ← 是「元」，不是千元
+#   均价 = 146066303 / 22066700 = 6.619 元，落在当日 6.60–6.65 之间 ✅
+#
+# 踩过的坑：第一版直接套 Tushare 的 AMOUNT_SOURCE_UNIT=1000 处理 BaoStock，
+# 结果 amount 多乘了 1000，单位校验算出「均价/收盘 = 10.00」——差 10 倍而非 1000 倍，
+# 因为这个坑被「vol 是手」和「amount 是元」两处错误正好部分抵消。
+# **两处错互相掩盖，比一处错更难发现。**
+BAOSTOCK_AMOUNT_SOURCE_UNIT = 1      # BaoStock amount 原始就是元
+BAOSTOCK_VOL_SOURCE_UNIT = 1         # BaoStock volume 原始就是股（除以 100 转手）
+
+# --- 数据源取数节流（秒）---
+# BaoStock 有 IP 层限流，并发采集会被拉黑（实测有人触发错误码 10001011），
+# 所以必须单线程 + 温和间隔。0.15 秒/次 ≈ 6.7 次/秒，实测稳定。
+# Tushare 按积分档位限频，另见 scripts/check_tushare.py 的 --throttle。
+BAOSTOCK_THROTTLE_SECONDS = 0.15
 
 AMOUNT_DB_UNIT = 1                # daily_bar.amount 入库为元（M01 已乘 1000）
 MV_DB_UNIT = 1                    # total_mv / circ_mv 入库为元（M01 已乘 10000）
 PRICE_DB_UNIT = 1                 # 价格入库为元
+# 库内 vol 每 1 单位代表多少股。= 100 表示单位是「手」（与 Tushare 一致，
+# 便于将来两源混用时不打架）。BaoStock 原始给「股」，M01 入库时除以 100。
+VOL_DB_UNIT = LOT_SIZE
 
 # 单位校验用的容差：成交额 / (成交量×100股) 应落在当日最低价~最高价之间，
 # 偏离超此比例说明单位错了（差 1000 倍会直接爆掉）。
@@ -628,5 +699,5 @@ def should_halt_new_position(account_level: str, drawdown_level: str) -> dict:
 # 十五、模块版本
 # ============================================================
 
-CONSTANTS_VERSION = "1.10"
+CONSTANTS_VERSION = "1.11"
 CONSTANTS_SOURCE_DOC = "docs/02-全局常量与参数.md"
