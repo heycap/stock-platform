@@ -38,6 +38,7 @@ import pandas as pd  # noqa: E402
 
 from config.constants import (  # noqa: E402
     ADJ_SOURCE_DERIVED,
+    TUSHARE_DEFAULT_THROTTLE,
     AMOUNT_DB_UNIT,
     AMOUNT_SOURCE_UNIT,
     LOT_SIZE,
@@ -73,6 +74,7 @@ class StageStats:
     failed_dates: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     adj_failures: list[str] = field(default_factory=list)
+    bj_skipped: int = 0        # 跳过的北交所停牌股数（EXCLUDE_BSE=True，不补不告警）
 
 
 def _f(v) -> float | None:
@@ -175,16 +177,31 @@ INSERT OR REPLACE INTO daily_bar (
 
 
 def build_suspended_rows(conn, trade_date: str,
-                        suspended: set[str]) -> tuple[list[tuple], list[str]]:
-    """为「停牌但 daily 里没有」的股票补行。返回 (rows, 无历史无法补的代码)。
+                        suspended: set[str]) -> tuple[list[tuple], list[str], int]:
+    """为「停牌但 daily 里没有」的股票补行。
+
+    返回 (rows, 无历史无法补的代码, 跳过的北交所数量)。
 
     ⚠️ 这是 03 铁律 3「停牌日必须存在，且标记」的落实，不是可选项。
     实测：2024-01-02 的 suspend_d 列了 17 只，其中 **16 只在 daily 里完全没有**。
     只按 daily 返回的股票入库，这 16 只就凭空消失 —— 时间序列错位，
     「连跌 N 日」「停牌前一日收盘」这类计算全偏，且不报错。
 
-    前收取自库内该股最近一条 close（当天没有任何行情可用）。
-    库内也无历史时（新股首日即停牌）无法补，返回该代码让调用方告警，不静默跳过。
+    ## 为什么跳过北交所（.BJ）
+
+    `EXCLUDE_BSE=True`（02 §13.1）——北交所本来就在负面清单，不选不买。
+    而 `daily` 对北交所覆盖**残缺**：只返回 920 开头的 239 只，
+    43x/83x/87x 开头的老代码（如 831396.BJ）单只拉也返回 0 行 —— 拿不到。
+    这些股票永远补不上行，会把 `no_hist` 告警灌满噪音，
+    掩盖真正的问题（比如某只主板票补不上）。
+
+    **噪音告警比没有告警更危险**：真出问题时会被当成"又是那批北交所的"。
+
+    ## 前收的取法
+
+    取库内该股**最近**一条 `close`（不是最早）。当天没有任何行情可用。
+    库内也无历史时（新股首日即停牌、或长期停牌超过种子期）返回该代码让调用方告警，
+    不静默跳过。
 
     复权价与因子留空：阶段二看到 pre_close == 前收，自然算出因子不变。
     """
@@ -192,7 +209,11 @@ def build_suspended_rows(conn, trade_date: str,
         "SELECT ts_code FROM daily_bar WHERE trade_date=?", (trade_date,))}
     need = suspended - have
     if not need:
-        return [], []
+        return [], [], 0
+
+    # 北交所不补也不告警（理由见上）
+    bj_skipped = sum(1 for c in need if c.endswith(".BJ"))
+    need = {c for c in need if not c.endswith(".BJ")}
 
     rows: list[tuple] = []
     no_hist: list[str] = []
@@ -213,7 +234,7 @@ def build_suspended_rows(conn, trade_date: str,
         )
         assert len(row) == _BAR_FIELD_COUNT
         rows.append(row)
-    return rows, no_hist
+    return rows, no_hist, bj_skipped
 
 
 def _save_checkpoint(conn, task: str, cursor: str, status: str,
@@ -277,6 +298,7 @@ def run_seed(client, conn, start: str, lookback: int = SEED_LOOKBACK_DAYS) -> in
 
     print(f"种子期：{len(todo)} 个交易日（{todo[0]} ~ {todo[-1]}），只拉 daily 建价格基线")
     rows_total = 0
+    failed: list[str] = []
     for i, d in enumerate(todo, 1):
         try:
             daily = client.call("daily", {"trade_date": d})
@@ -304,7 +326,12 @@ def run_seed(client, conn, start: str, lookback: int = SEED_LOOKBACK_DAYS) -> in
             if i % 10 == 0 or i == len(todo):
                 print(f"  [{i:>2}/{len(todo)}] {d} 累计 {rows_total:>7} 行", flush=True)
         except Exception as exc:  # noqa: BLE001
+            failed.append(d)
             print(f"  [{i:>2}/{len(todo)}] {d} FAILED {exc}", flush=True)
+    if failed:
+        print(f"  ⚠️ 种子期 {len(failed)}/{len(todo)} 天失败：{failed[:5]}")
+        print(f"     → 这些日期的价格基线缺失，期间停牌的股票可能补不了行")
+        print(f"     → 用 --resume 重跑可补（已成功的日期会跳过）")
     return rows_total
 
 
@@ -333,11 +360,14 @@ def run_stage_one(client, conn, start: str, end: str, resume: bool) -> StageStat
 
             # 补 daily 缺失的停牌股（03 铁律 3）。必须在本日数据入库之后做，
             # 因为要查"当日已有股票"来求差集。
-            srows, no_hist = build_suspended_rows(conn, d, suspended)
+            srows, no_hist, bj = build_suspended_rows(conn, d, suspended)
             if srows:
                 conn.executemany(INSERT_SUSPENDED, srows)
                 rows = rows + srows
+            if bj:
+                st.bj_skipped += bj
             if no_hist:
+                # 这里是**主板/深市**补不上的，必须显形（北交所已在上面剔掉，不算噪音）
                 st.warnings.append(
                     f"{d}: {len(no_hist)} 只停牌股库内无历史，无法补行：{no_hist[:3]}")
 
@@ -534,7 +564,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-stage2", action="store_true", help="只拉数不算因子")
     ap.add_argument("--no-seed", action="store_true",
                     help="跳过种子期（仅在库内已有更早数据时可用）")
-    ap.add_argument("--throttle", type=float, default=0.0, help="每次请求后等待秒数")
+    ap.add_argument("--throttle", type=float, default=TUSHARE_DEFAULT_THROTTLE,
+                    help=f"每次请求后等待秒数（默认 {TUSHARE_DEFAULT_THROTTLE}，约 30 次/分上限）")
     args = ap.parse_args(argv)
 
     from config.settings import get_env, load_settings, require_tushare_token
@@ -567,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
     st1 = run_stage_one(client, conn, args.start, end, args.resume)
     print(f"\n阶段一：{st1.dates_done} 天 / {st1.rows} 行"
           f"（跳过 {st1.dates_skipped}，失败 {len(st1.failed_dates)}）")
+    if st1.bj_skipped:
+        print(f"  北交所停牌股跳过补行 {st1.bj_skipped} 条（EXCLUDE_BSE=True，不在池内）")
     if st1.failed_dates:
         print(f"  失败日期：{', '.join(st1.failed_dates[:10])}")
 

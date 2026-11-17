@@ -66,6 +66,7 @@ class TushareClient:
         self.throttle = throttle        # 每次调用后固定等待秒数
         self.calls = 0
         self.retries = 0
+        self.rate_limits = 0            # 累计撞到 429 的次数，供上层观测
 
     def call(self, api_name: str, params: dict | None = None,
              fields: str = "", retries: int = TUSHARE_RETRY_MAX,
@@ -76,10 +77,22 @@ class TushareClient:
             **默认必须注入**——Tushare 默认 limit=5000，而全市场 5300+ 只，
             每次静默丢 300 多只，不报错。这是本模块存在的首要理由。
 
-        重试策略：**只对 429 重试**，且等待时间取服务端给的 `retry_after`。
-            其它错误（权限、参数错）重试没用，直接抛 TushareError。
-            实测 429 是并发限制（edge_conn_limit）而非分钟配额，
-            按 retry_after 等待后 20/20 全部成功。
+        ## 429 的两种形态（2026-11-17 实测，必须分开处理）
+
+        | 形态 | 响应 | 原因 | 应对 |
+        | --- | --- | --- | --- |
+        | A | `{code:429, msg:"[edge_conn_limit]..."}` + `retry_after:1` | 并发过高 | 按 `retry_after` 等 1 秒即可 |
+        | B | `{code:429, msg:"您请求速度过快"}` **无 retry_after** | **滑动窗口配额** | 指数退避起步 5 秒，最多等 60 秒 |
+
+        形态 B 是主要障碍。实测：
+            · 固定间隔 0.2s 连拉 daily → 8 次里失败 5 次
+            · 打爆后静默 90 秒，再以 3 秒间隔试 → **前 7 次仍全 429**，约 21 秒后才恢复
+            · 说明存在约 2 分钟的惩罚窗口，固定 1 秒等待**根本不够**
+            （第一版只等 1 秒 ×3 次，种子期 40 天失败 11 天，就是这么来的）
+
+        另：**限流是按接口独立的**。实测同一次测试里 `daily_basic` 通、
+        `daily`/`stk_limit`/`trade_cal` 全 429 —— 说明配额不共享。
+        好处是多个接口可以轮转，坏处是不能指望"少打一个接口就腾出额度"。
         """
         p = dict(params or {})
         if auto_limit and "limit" not in p:
@@ -105,21 +118,21 @@ class TushareClient:
                     data = json.loads(exc.read())
                 except Exception:  # noqa: BLE001
                     last = {"code": f"HTTP{exc.code}", "msg": str(exc)}
-                    time.sleep(1)
+                    time.sleep(2)
                     continue
             except (TimeoutError, OSError) as exc:
                 # ⚠️ TimeoutError 不是 URLError 子类（3.10+ 直接抛 socket.timeout），
                 # 漏捕获会把整个拉数进程打崩。第一天就踩过。
                 last = {"code": "TIMEOUT", "msg": f"{type(exc).__name__}: {exc}"}
-                time.sleep(1)
+                time.sleep(3)
                 continue
             except urllib.error.URLError as exc:
                 last = {"code": "NETWORK", "msg": str(exc)}
-                time.sleep(1)
+                time.sleep(3)
                 continue
             except json.JSONDecodeError as exc:
                 last = {"code": "BADJSON", "msg": str(exc)}
-                time.sleep(1)
+                time.sleep(2)
                 continue
             finally:
                 if self.throttle:
@@ -132,15 +145,32 @@ class TushareClient:
 
             last = data
             if data.get("code") == 429:
-                wait = data.get("retry_after", TUSHARE_RETRY_DEFAULT_WAIT)
-                time.sleep(float(wait))
+                self.rate_limits += 1
+                time.sleep(self._backoff(api_name, data, attempt))
                 continue
             raise TushareError(api_name, data.get("code"), str(data.get("msg"))[:300])
 
         # 重试用尽
         raise TushareError(
             api_name, last.get("code", "UNKNOWN"),
-            f"重试 {retries} 次仍失败：{str(last.get('msg'))[:200]}")
+            f"重试 {retries} 次仍失败（撞限流 {self.rate_limits} 次）："
+            f"{str(last.get('msg'))[:150]}")
+
+    @staticmethod
+    def _backoff(api_name: str, data: dict, attempt: int) -> float:
+        """429 的等待时长。
+
+        有 `retry_after` → 用服务端的值（形态 A，连等 1 秒就够）。
+        没有 → **指数退避** 5/10/20/40/60（形态 B，配额恢复慢）。
+        """
+        ra = data.get("retry_after")
+        if ra is not None:
+            try:
+                return max(1.0, float(ra))
+            except (TypeError, ValueError):
+                pass
+        base = min(5.0 * (2 ** attempt), 60.0)
+        return base
 
     # ---- 便捷读取 ----
 

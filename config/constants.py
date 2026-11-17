@@ -606,12 +606,22 @@ TUSHARE_DEFAULT_LIMIT = 5_000     # 仅用于说明"默认值会截断"，禁止
 # 全市场股票数下限（2024 年后约 5300–5400）。低于此值说明被截断了。
 MIN_FULL_MARKET_ROWS = 5_000
 
-# 429 是并发限制而非分钟配额，按服务端 retry_after 等待后重试即可恢复。
-# 实测带重试 20/20 成功，有效速率约 42 次/分；压到 30 估耗时更诚实。
-TUSHARE_RETRY_MAX = 3
-TUSHARE_RETRY_DEFAULT_WAIT = 1    # retry_after 缺失时的兜底等待（秒）
-TUSHARE_RATE_EST_SLOW = 30        # 次/分钟，保守估
-TUSHARE_RATE_EST_FAST = 42        # 次/分钟，实测
+# ⛔ 429 有**两种形态**，2026-11-17 实测分开处理（血泪教训）：
+#
+#   A 形态 [edge_conn_limit] + retry_after=1  → 并发过高，等 1 秒即可
+#   B 形态 "您请求速度过快" 且**无 retry_after** → 滑动窗口配额，需指数退避
+#
+# B 形态才是主要障碍。实测固定 1 秒等待 ×3 次完全不够：
+#   种子期 40 天里失败 11 天，全是这个原因。
+#   打爆后静默 90 秒，再以 3 秒间隔试，**前 7 次仍 429**，约 2 分钟惩罚窗口。
+#
+# 另：限流按**接口独立**。同一次测试里 daily_basic 通、
+# daily/stk_limit/trade_cal 全 429 —— 配额不共享，不能指望"少打一个就腾额度"。
+TUSHARE_RETRY_MAX = 6             # 指数退避下 6 次累计等待约 5+10+20+40+60=135 秒
+TUSHARE_RETRY_DEFAULT_WAIT = 5    # 无 retry_after 时的首次退避（秒），指数增长
+TUSHARE_RATE_EST_SLOW = 8         # 次/分钟，daily 这类重接口实测约 10 次/分，压到 8 更诚实
+TUSHARE_RATE_EST_FAST = 15        # 次/分钟，轻接口（trade_cal）可到 15–20
+TUSHARE_DEFAULT_THROTTLE = 2.0    # 默认每次请求后等待（秒），约 30 次/分上限
 
 AMOUNT_DB_UNIT = 1                # daily_bar.amount 入库为元（M01 已乘 1000）
 MV_DB_UNIT = 1                    # total_mv / circ_mv 入库为元（M01 已乘 10000）

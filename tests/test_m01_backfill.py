@@ -363,7 +363,7 @@ def test_suspended_stock_missing_from_daily_gets_row(conn_with_bars):
     _insert_bars(conn_with_bars, "000046.SZ", [
         ("20231229", 8.50, 8.40, 1.19),
     ])
-    rows, no_hist = bf.build_suspended_rows(conn_with_bars, "20240102", {"000046.SZ"})
+    rows, no_hist, _bj = bf.build_suspended_rows(conn_with_bars, "20240102", {"000046.SZ"})
     assert not no_hist
     assert len(rows) == 1
     row = rows[0]
@@ -378,7 +378,7 @@ def test_suspended_stock_missing_from_daily_gets_row(conn_with_bars):
 
 def test_suspended_fill_skips_when_no_history(conn_with_bars):
     """库内无历史（新股首日即停牌）→ 补不了，返回代码让调用方告警，不静默。"""
-    rows, no_hist = bf.build_suspended_rows(conn_with_bars, "20240102", {"688999.SH"})
+    rows, no_hist, _bj = bf.build_suspended_rows(conn_with_bars, "20240102", {"688999.SH"})
     assert rows == []
     assert no_hist == ["688999.SH"]
 
@@ -386,7 +386,7 @@ def test_suspended_fill_skips_when_no_history(conn_with_bars):
 def test_suspended_fill_does_not_duplicate(conn_with_bars):
     """当日已有该股行情时，不该再补一行。"""
     _insert_bars(conn_with_bars, "600000.SH", [("20240102", 10.0, 10.0, 0.0)])
-    rows, _ = bf.build_suspended_rows(conn_with_bars, "20240102", {"600000.SH"})
+    rows, _nh, _bj = bf.build_suspended_rows(conn_with_bars, "20240102", {"600000.SH"})
     assert rows == []
 
 
@@ -396,7 +396,7 @@ def test_suspended_fill_uses_latest_close_not_earliest(conn_with_bars):
         ("20231201", 5.00, 5.00, 0.0),
         ("20231229", 12.34, 12.00, 2.8),
     ])
-    rows, _ = bf.build_suspended_rows(conn_with_bars, "20240102", {"600000.SH"})
+    rows, _nh, _bj = bf.build_suspended_rows(conn_with_bars, "20240102", {"600000.SH"})
     assert rows[0][5] == pytest.approx(12.34), "应取最近的 12.34 而非最初的 5.00"
 
 
@@ -469,3 +469,26 @@ def test_run_seed_skips_when_already_have(conn_with_bars):
     })
     n = bf.run_seed(client, conn_with_bars, "20240102", lookback=5)
     assert n == 0 or client.calls <= 1
+
+
+def test_bj_suspended_skipped_without_noise(conn_with_bars):
+    """北交所停牌股跳过补行，且**不进 no_hist 告警**。
+
+    EXCLUDE_BSE=True，北交所本来就不在池内；而 daily 对 43x/83x/87x
+    老代码覆盖残缺（单只拉也 0 行），永远补不上。
+    若进告警，每天 15 条噪音会掩盖主板真问题。
+    """
+    rows, no_hist, bj = bf.build_suspended_rows(
+        conn_with_bars, "20240102", {"831396.BJ", "835438.BJ", "600000.SH"})
+    assert rows == [], "北交所不补；600000 库内无历史也不补"
+    assert bj == 2, "两只北交所应被计数"
+    assert no_hist == ["600000.SH"], "只报主板补不上的，不报北交所"
+
+
+def test_bj_counted_even_when_others_succeed(conn_with_bars):
+    """北交所在场时，主板能补的仍要补。"""
+    _insert_bars(conn_with_bars, "600000.SH", [("20231229", 10.0, 10.0, 0.0)])
+    rows, no_hist, bj = bf.build_suspended_rows(
+        conn_with_bars, "20240102", {"831396.BJ", "600000.SH"})
+    assert len(rows) == 1 and rows[0][0] == "600000.SH"
+    assert bj == 1 and no_hist == []
