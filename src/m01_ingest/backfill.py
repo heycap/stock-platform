@@ -224,9 +224,17 @@ def build_suspended_rows(conn, trade_date: str,
     rows: list[tuple] = []
     no_hist: list[str] = []
     for code in sorted(need):
+        # ⛔ 必须限定 trade_date < 目标日，否则会取到「库里最后一条 close」= 未来价格。
+        #
+        # 2026-11-17 深夜踩过：补拉中间缺失的 20250319 时，库里已有到 20251231 的全量数据，
+        # 这条查询没限定日期，于是 15 只停牌股的 0319 行被填成了 2025-12-31 的收盘价
+        # （300280.SZ 填 0.33，而它 0318 实际收 8.74）。
+        # 后果：① 前视偏差，回测会用到未来价格 ② 制造 14 条假「因子下降」告警
+        # ③ 若将来补更早年份，每一行停牌补行都会被未来价污染，且不报错。
         prev = conn.execute(
             "SELECT close FROM daily_bar WHERE ts_code=? AND close IS NOT NULL "
-            "ORDER BY trade_date DESC LIMIT 1", (code,)).fetchone()
+            "AND trade_date < ? ORDER BY trade_date DESC LIMIT 1",
+            (code, trade_date)).fetchone()
         if prev is None:
             no_hist.append(code)
             continue

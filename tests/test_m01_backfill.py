@@ -492,3 +492,34 @@ def test_bj_counted_even_when_others_succeed(conn_with_bars):
         conn_with_bars, "20240102", {"831396.BJ", "600000.SH"})
     assert len(rows) == 1 and rows[0][0] == "600000.SH"
     assert bj == 1 and no_hist == []
+
+
+def test_suspended_fill_never_uses_future_close(conn_with_bars):
+    """**前视偏差回归**：补行只能取目标日**之前**的 close，绝不能取库里最新的那条。
+
+    2026-11-17 深夜真实事故：补拉中间缺失的 20250319 时，库里已有到 20251231 的
+    全量数据，旧查询没限定日期，15 只停牌股的 0319 行被填成了 2025-12-31 的收盘价。
+    - 300280.SZ 填了 0.33（0318 实际 8.74，20251013 之后才跌到 0.33）
+    - 000722.SZ 填了 11.80（0318 实际 10.80）
+
+    后果不只是那一行错：还制造了 14 条假「因子下降」告警，并让这些票 0320 起的
+    因子按假除权调整。若将来补更早年份，每一行都会被未来价污染，且不报错。
+    """
+    # 目标日之前：10.00；目标日之后（未来）：3.33
+    _insert_bars(conn_with_bars, "600000.SH", [
+        ("20250317", 10.00, 10.00, 0.0),
+        ("20251231", 3.33, 3.33, 0.0),
+    ])
+    rows, no_hist, _bj = bf.build_suspended_rows(conn_with_bars, "20250319", {"600000.SH"})
+    assert not no_hist
+    assert rows[0][5] == pytest.approx(10.00), \
+        f"补行必须用 0317 的 10.00，实际取了 {rows[0][5]}（= 未来的 3.33，前视偏差）"
+    assert rows[0][6] == pytest.approx(10.00), "pre_close 同样必须等于前收"
+
+
+def test_suspended_fill_ignores_rows_after_target_date(conn_with_bars):
+    """目标日之后才上市的股票，补行时应判为「库内无历史」，不能拿未来价凑。"""
+    _insert_bars(conn_with_bars, "688999.SH", [("20250601", 20.00, 20.00, 0.0)])
+    rows, no_hist, _bj = bf.build_suspended_rows(conn_with_bars, "20250319", {"688999.SH"})
+    assert rows == []
+    assert no_hist == ["688999.SH"]
