@@ -539,6 +539,17 @@ POOL_SNAPSHOT_LEAD_DAYS = 60
 ST_SOURCE = "namechange"
 ST_SOURCE_ALLOWED = ("namechange", "limit_price")
 
+# --- B 方案（limit_price 反推）的判定阈值 ---
+# 主板 ST 涨跌幅在 2026-07-06 前是 ±5%，正常股 ±10%。用 limit_up / pre_close 反推：
+#   落在 1.04–1.07  → 判为 ST
+#   落在 1.085–1.11 → 判为正常
+# 区间放宽是因为涨跌停价要四舍五入到 0.01 元：股价 0.33 时 0.33×1.05=0.3465→0.35，
+# 比值变成 1.0606，不能死卡 1.05。
+ST_LIMIT_RATIO_MIN = 1.04
+ST_LIMIT_RATIO_MAX = 1.07
+NORMAL_LIMIT_RATIO_MIN = 1.085
+NORMAL_LIMIT_RATIO_MAX = 1.11
+
 
 # ============================================================
 # 十三、字段长度与工程约定
