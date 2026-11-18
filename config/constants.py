@@ -338,7 +338,24 @@ LIMIT_PRICE_ROUNDING = {
     BOARD_GEM: "round_half_up",
     BOARD_STAR: "round_half_up",
     BOARD_ST: "round_half_up",
-    BOARD_BSE: "floor",
+    BOARD_BSE: "floor",            # 涨停：向下取整
+}
+
+# ⛔ 跌停价单独一张表：北交所**不是**同样向下取整。
+#
+# 2026-11-18 自算对账实测（8 只北交所票全命中，修正前整体一致率仅 16.7%）：
+#   pre=17.93 → ×0.7 = 12.551 → 数据源 12.56（向上）
+#   pre=29.92 → ×0.7 = 20.944 → 数据源 20.95（向上）
+# 即：北交所涨停向下、跌停向上，两个方向都往「区间更宽」取整。
+#
+# 这个规则**不是交易所原文**，是从数据源 `stk_limit` 反推出来的，
+# 依据是「不这么算就有 83% 的北交所行对不上」。原文待复核（见 A股制度清单 坑 2）。
+LIMIT_PRICE_ROUNDING_DOWN = {
+    BOARD_MAIN: "round_half_up",
+    BOARD_GEM: "round_half_up",
+    BOARD_STAR: "round_half_up",
+    BOARD_ST: "round_half_up",
+    BOARD_BSE: "ceiling",          # 跌停：向上取整
 }
 
 

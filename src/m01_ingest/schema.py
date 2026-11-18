@@ -244,7 +244,7 @@ TABLES: list[tuple[str, list[str]]] = [
     ("schema_version", [DDL_SCHEMA_VERSION]),
 ]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # 迁移：(版本号, 说明, [SQL...])。按版本升序执行，已执行过的跳过。
 #
@@ -264,6 +264,16 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
         3,
         "daily_bar 加 pct_chg：复权因子对账的外部真值，必须存源头的",
         ["ALTER TABLE daily_bar ADD COLUMN pct_chg REAL"],
+    ),
+    (
+        4,
+        "daily_bar 加 limit_source：涨跌停价区分 stk_limit 直供 / derived 自算，"
+        "否则自算填补的行会把自己的值当基准，对账永远 100%",
+        [
+            "ALTER TABLE daily_bar ADD COLUMN limit_source TEXT NOT NULL DEFAULT 'stk_limit'",
+            # 种子期从来没拉过 stk_limit，这些行一定是自算的
+            "UPDATE daily_bar SET limit_source='derived' WHERE trade_date < '20240102'",
+        ],
     ),
 ]
 

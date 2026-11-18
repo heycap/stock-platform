@@ -212,12 +212,23 @@ def run_st_period(client, conn) -> dict[str, int]:
 # ----------------------------------------------------------------------
 
 
-def st_set_from_table(conn, trade_date: str) -> set[str]:
-    """从 st_period 取某日的 ST 集合（含 *ST 与退市整理）。"""
-    return {r[0] for r in conn.execute(
-        "SELECT ts_code FROM st_period WHERE start_date <= ? "
-        "AND (end_date IS NULL OR end_date >= ?)",
-        (trade_date, trade_date))}
+def st_set_from_table(conn, trade_date: str,
+                      st_types: tuple[str, ...] | None = None) -> set[str]:
+    """从 st_period 取某日的风险警示集合。
+
+    `st_types` 可按类型过滤，两类调用方需求不同：
+      · **池子排除**（默认 None）：ST / *ST / 退市整理 **都排除** —— 三种都不能买
+      · **涨跌停计算**：只取 ('ST','*ST')。退市整理期涨跌幅是 **10%**（主板），
+        与 ST 的 5% 不同，混进来会把涨停价算低 1 分钱
+        （实测 002089.SZ 20240327：数据源按 10% 给，按 5% 算会低一分钱）
+    """
+    sql = ("SELECT ts_code FROM st_period WHERE start_date <= ? "
+           "AND (end_date IS NULL OR end_date >= ?)")
+    params: list = [trade_date, trade_date]
+    if st_types:
+        sql += f" AND st_type IN ({','.join('?' * len(st_types))})"
+        params.extend(st_types)
+    return {r[0] for r in conn.execute(sql, params)}
 
 
 def st_set_from_limit_price(conn, trade_date: str) -> tuple[set[str], set[str]]:
