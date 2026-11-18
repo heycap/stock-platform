@@ -191,3 +191,74 @@ def test_compute_skips_suspended(mem_conn):
     mem_conn.commit()
     _bar(mem_conn, "600000.SH", "20240102", 10.00, up=None, src="derived", susp=1)
     assert L.compute_rows(mem_conn, only_missing=True) == []
+
+
+# ----------------------------------------------------------------------
+# 5. 封板标记必须跟涨跌停价同步
+# ----------------------------------------------------------------------
+
+
+def test_recompute_flags_marks_one_word_limit_up(mem_conn):
+    """一字涨停：close == limit_up 且 low == limit_up（全天没打开）。"""
+    mem_conn.execute(
+        "INSERT INTO daily_bar (ts_code, trade_date, open, high, low, close, pre_close, "
+        "limit_up, limit_down, is_suspended, adj_source, limit_source) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600000.SH", "20240102", 11.0, 11.0, 11.0, 11.0, 10.0,
+         11.0, 9.0, 0, "derived", "derived"))
+    mem_conn.commit()
+    L.recompute_flags(mem_conn)
+    row = mem_conn.execute(
+        "SELECT is_limit_up_close FROM daily_bar WHERE ts_code='600000.SH'").fetchone()
+    assert row[0] == 1
+
+
+def test_recompute_flags_leaves_opened_limit_up_unmarked(mem_conn):
+    """盘中打开过（low < limit_up）→ 视为可成交，不标记封死。
+
+    这是 M03 能不能买到的判据：标错了就会「在涨停板上买到」。
+    """
+    mem_conn.execute(
+        "INSERT INTO daily_bar (ts_code, trade_date, open, high, low, close, pre_close, "
+        "limit_up, limit_down, is_suspended, adj_source, limit_source) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600001.SH", "20240102", 10.5, 11.0, 10.2, 11.0, 10.0,
+         11.0, 9.0, 0, "derived", "derived"))
+    mem_conn.commit()
+    L.recompute_flags(mem_conn)
+    row = mem_conn.execute(
+        "SELECT is_limit_up_close FROM daily_bar WHERE ts_code='600001.SH'").fetchone()
+    assert row[0] == 0
+
+
+def test_recompute_flags_clears_stale_marks(mem_conn):
+    """**回归**：价格补算后必须回头改标记，否则留下「有价但没标记」的静默错误。
+
+    实测：种子期 212,437 行里 241 个真涨停、130 个真跌停曾被标成 0。
+    """
+    mem_conn.execute(
+        "INSERT INTO daily_bar (ts_code, trade_date, open, high, low, close, pre_close, "
+        "limit_up, limit_down, is_suspended, adj_source, limit_source, "
+        "is_limit_up_close) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600002.SH", "20240102", 11.0, 11.0, 11.0, 11.0, 10.0,
+         11.0, 9.0, 0, "derived", "derived", 0))     # 标记是错的（0）
+    mem_conn.commit()
+    L.recompute_flags(mem_conn)
+    row = mem_conn.execute(
+        "SELECT is_limit_up_close FROM daily_bar WHERE ts_code='600002.SH'").fetchone()
+    assert row[0] == 1, "补算价格后标记必须同步"
+
+
+def test_recompute_flags_skips_suspended(mem_conn):
+    """停牌日无涨跌停价，标记必须为 0。"""
+    mem_conn.execute(
+        "INSERT INTO daily_bar (ts_code, trade_date, open, high, low, close, pre_close, "
+        "is_suspended, adj_source, limit_source, is_limit_up_close) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("600003.SH", "20240102", 10.0, 10.0, 10.0, 10.0, 10.0,
+         1, "derived", "derived", 1))
+    mem_conn.commit()
+    L.recompute_flags(mem_conn)
+    row = mem_conn.execute(
+        "SELECT is_limit_up_close FROM daily_bar WHERE ts_code='600003.SH'").fetchone()
+    assert row[0] == 0

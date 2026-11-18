@@ -166,7 +166,51 @@ def run_compute(conn, only_missing: bool = True) -> int:
         "WHERE ts_code=? AND trade_date=?",
         rows)
     conn.commit()
+    # 价格变了，派生标记必须跟着重算 —— 不重算就会留下「有价但没封板标记」的静默错误
+    n_flags = recompute_flags(conn)
+    print(f"  同步重算封板标记 {n_flags:,} 行")
     return len(rows)
+
+
+# ----------------------------------------------------------------------
+# 封板标记（依赖涨跌停价，必须在价格补齐之后重算）
+# ----------------------------------------------------------------------
+
+# 价格比较容差：价格都是 2 位小数，1e-6 足以吸收浮点误差
+PRICE_EPS = 1e-6
+
+UPDATE_FLAGS = f"""
+UPDATE daily_bar SET
+  is_limit_up_close = CASE
+    WHEN limit_up > 0 AND close >= limit_up - {PRICE_EPS}
+     AND low >= limit_up - {PRICE_EPS} THEN 1 ELSE 0 END,
+  is_limit_down_close = CASE
+    WHEN limit_down > 0 AND close <= limit_down + {PRICE_EPS}
+     AND high <= limit_down + {PRICE_EPS} THEN 1 ELSE 0 END
+WHERE {{scope}}
+"""
+
+
+def recompute_flags(conn, only_derived: bool = False) -> int:
+    """重算「一字板封死」标记。
+
+    ⛔ 必须在涨跌停价**补算之后**执行，否则漏算。
+
+    2026-11-18 实测踩过：种子期只拉了 `daily`、没拉 `stk_limit`，
+    入库时 `limit_up` 是 NULL，封板标记只能写 0。后来补算了涨跌停价，
+    **但没有回头改标记**，于是种子期 212,437 行里 241 个真涨停、
+    130 个真跌停全被标成「没封板」。这类「派生字段不同步」的错不报错，
+    只会在 M03 撮合时悄悄允许买进一字板。
+
+    判定口径（`03` §六）：
+        涨停封死 = close == limit_up 且 **low == limit_up**（全天没打开过）
+        跌停封死 = close == limit_down 且 high == limit_down
+    盘中打开过的（low < limit_up / high > limit_down）算「可成交」，不标记。
+    """
+    scope = "limit_source = 'derived'" if only_derived else "1=1"
+    cur = conn.execute(UPDATE_FLAGS.format(scope=scope))
+    conn.commit()
+    return cur.rowcount
 
 
 # ----------------------------------------------------------------------
