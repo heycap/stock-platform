@@ -260,3 +260,20 @@ def test_month_end_days_picks_last_trading_day(mem_conn):
     seed_calendar(mem_conn, ["20240130", "20240131", "20240228", "20240229"])
     assert P.month_end_days(mem_conn, "20240101", "20240228") == ["20240131", "20240228"]
     assert P.month_end_days(mem_conn, "20240101", "20240229") == ["20240131", "20240229"]
+
+
+def test_load_snapshot_on_month_end_uses_previous_month(mem_conn):
+    """**核心**：trade_date 正好是月末时，要用**上月**快照，不能用当月自己的。
+
+    当月快照是用月末收盘后的数据算的 —— 拿它决定「月末这天买什么」，
+    等于收盘后拿到名单再回头买当天，是同日内的前视偏差。
+    """
+    seed_calendar(mem_conn, cal_upto("20240229", 120))
+    for snap, code in (("20231229", "600000.SH"), ("20240131", "600001.SH")):
+        mem_conn.execute(
+            "INSERT INTO pool_snapshot (snapshot_date, ts_code, reason) VALUES (?,?,?)",
+            (snap, code, "x"))
+    mem_conn.commit()
+
+    # 20240131 当天要看的是 2023-12 的名单，不是 2024-01 自己的
+    assert P.load_pool_snapshot(mem_conn, "20240131") == ["600000.SH"]

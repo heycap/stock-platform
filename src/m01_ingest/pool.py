@@ -197,21 +197,27 @@ def load_pool_snapshot(conn, trade_date: str) -> list[str]:
     回退会把前视偏差装回来，而且是静默的 —— 回测照跑，结果悄悄失真。
     """
     # 语义：**上一个月末**的快照，供本月使用（M01 §7.3.1）。
-    # 所以找「日期 <= 当日」里最新的那个，再校验它确实属于上一个月。
-    row = conn.execute(
-        "SELECT MAX(snapshot_date) FROM pool_snapshot WHERE snapshot_date <= ?",
-        (trade_date,)).fetchone()
-    if not row or not row[0]:
-        raise LookupError(
-            f"{trade_date} 之前没有任何池子快照。先在回测起始月的上一月末生成"
-            f"（见 M01 §7.3.1）；不要回退到实时计算。")
-    snap = row[0]
+    #
+    # ⛔ 不能写成「snapshot_date <= 当日 里最新的那个」：
+    # 当 trade_date 本身就是月末（如 20251231）时，那样会取到**当月自己的**快照，
+    # 而这份快照是用 20251231 收盘后的数据算的 —— 用它决定 20251231 买什么，
+    # 等于当天收盘后拿到明天才知道的名单再回头买当天，是同日内的前视。
     want = prev_month(trade_date)
-    if snap[:6] != want:
+    row = conn.execute(
+        "SELECT MAX(snapshot_date) FROM pool_snapshot WHERE substr(snapshot_date,1,6)=?",
+        (want,)).fetchone()
+    if not row or not row[0]:
+        latest = conn.execute("SELECT MAX(snapshot_date) FROM pool_snapshot").fetchone()
+        if not latest or not latest[0]:
+            raise LookupError(
+                f"{trade_date} 之前没有任何池子快照。先在回测起始月的上一月末生成"
+                f"（见 M01 §7.3.1）；不要回退到实时计算。")
         raise LookupError(
-            f"{trade_date} 需要 {want} 的月末快照，但最近的快照是 {snap}。"
-            f"缺快照不能拿更早的顶替 —— 那份名单是按更早的成交额算的，"
-            f"在当月继续生效等于允许买入已不达标的票，一样是前视。")
+            f"{trade_date} 需要 {want} 的月末快照，但库里没有这个月，"
+            f"最近的是 {latest[0]}。缺快照不能拿更早的顶替 —— "
+            f"那份名单是按更早的成交额算的，在当月继续生效等于允许买入"
+            f"已不达标的票，一样是前视。")
+    snap = row[0]
     return [r[0] for r in conn.execute(
         "SELECT ts_code FROM pool_snapshot WHERE snapshot_date=? ORDER BY ts_code",
         (snap,))]
