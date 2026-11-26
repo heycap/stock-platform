@@ -9,7 +9,7 @@
 
 **现状**：`get_conn()` 是**进程级单例**，且约定「不主动 close，靠进程退出回收」。
 
-为什么这样定（2026-11-17 踩坑，见 CHANGELOG-code-v0.2.0）：
+为什么这样定（2026-11-17 踩坑，见 git 历史）：
     M01 拉数的 `finally: conn.close()` 把单例关掉了，随后 `main` 里再
     `get_conn()` 取到的还是那个已关闭的 handle，报
     `sqlite3.ProgrammingError: Cannot operate on a closed database`。

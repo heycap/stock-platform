@@ -168,7 +168,7 @@ def test_detects_missing_strategy_doc(tmp_path):
 
 
 def test_feedback_doc_title_not_confused(tmp_path):
-    """标题里只是"提到"战略方针的文档（如站会纪要、TODO）不该被误判。
+    """标题里只是"提到"战略方针的文档（如备忘录、待拍板）不该被误判。
 
     检查器第一要求是不误报，否则会被绕过或关掉。
     """
@@ -176,7 +176,7 @@ def test_feedback_doc_title_not_confused(tmp_path):
     (tmp_path / "docs" / "战略方针.md").write_text(
         "# A 股选股交易平台 · 战略方针\n", encoding="utf-8"
     )
-    (tmp_path / "docs" / "站会纪要.md").write_text(
-        "# 站会纪要手册\n\n> 战略方针回答「做什么、为什么」\n", encoding="utf-8"
+    (tmp_path / "docs" / "备忘录.md").write_text(
+        "# 备忘录\n\n> 战略方针回答「做什么、为什么」\n", encoding="utf-8"
     )
     assert len(check_single_strategy_doc(tmp_path)) == 1
